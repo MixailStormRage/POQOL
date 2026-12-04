@@ -43,7 +43,9 @@
 * **Сеть и асинхронность:** `tokio`, `reqwest`, `serde`
 * **Парсинг и мониторинг файлов:** `winnow`, `notify`
 
-* **Автор и мейнтейнер:** [MixailStormRage](https://github.com/MixailStormRage)
+## Авторы и контрибьюторы
+
+* **Автор и мейнтейнер:** [MixailStormRage](https://github.com/MixailStormaRage)
 * **Контрибьюторы:**
   * **Antigravity** (AI-ассистент от Google DeepMind) — помощь с архитектурой проекта, документацией и стеком Rust/Slint
   * [Все участники](../../graphs/contributors)
@@ -54,8 +56,8 @@
 
 ```bash
 # Убедитесь, что установлен актуальный Rust toolchain (rustup)
-git clone https://github.com/<your-username>/path-of-quality-of-life.git
-cd path-of-quality-of-life
+git clone https://github.com/MixailStormRage/POQOL.git
+cd POQOL
 cargo run --release
 ```
 
