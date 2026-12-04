@@ -43,6 +43,16 @@ Designed as a fast, low-memory alternative to Electron and Overwolf overlays—n
 * **Async & Networking:** `tokio`, `reqwest`, `serde`
 * **Parsing & File Watching:** `winnow`, `notify`
 
+## Authors & Acknowledgments
+
+* **Author & Maintainer:** [<your-name>](https://github.com/<your-username>)
+* **Contributors:** [All Contributors](../../graphs/contributors)
+
+Inspired by community tools for Path of Exile 2:
+* [Exiled Exchange 2](https://kvan7.github.io/Exiled-Exchange-2/) — overlay workflow & price-checking UX
+* [poe2-regex-ru](https://vudirvp-sketch.github.io/poe2-regex-ru) — Russian regex generation logic & localization ideas
+* [PoE2DB](https://poe2db.tw/) — modifier pool structure reference
+
 ---
 
 ## Building from Source
