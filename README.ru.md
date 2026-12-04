@@ -43,6 +43,11 @@
 * **Сеть и асинхронность:** `tokio`, `reqwest`, `serde`
 * **Парсинг и мониторинг файлов:** `winnow`, `notify`
 
+* **Автор и мейнтейнер:** [MixailStormRage](https://github.com/MixailStormRage)
+* **Контрибьюторы:**
+  * **Antigravity** (AI-ассистент от Google DeepMind) — помощь с архитектурой проекта, документацией и стеком Rust/Slint
+  * [Все участники](../../graphs/contributors)
+
 ---
 
 ## Сборка из исходников
