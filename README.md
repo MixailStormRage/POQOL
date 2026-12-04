@@ -45,8 +45,10 @@ Designed as a fast, low-memory alternative to Electron and Overwolf overlays—n
 
 ## Authors & Acknowledgments
 
-* **Author & Maintainer:** [<your-name>](https://github.com/<your-username>)
-* **Contributors:** [All Contributors](../../graphs/contributors)
+* **Author & Maintainer:** [MixailStormRage](https://github.com/MixailStormRage)
+* **Contributors:**
+  * **Antigravity** (Google DeepMind AI Assistant) — architecture planning, documentation & Rust/Slint guidance
+  * [All Contributors](../../graphs/contributors)
 
 Inspired by community tools for Path of Exile 2:
 * [Exiled Exchange 2](https://kvan7.github.io/Exiled-Exchange-2/) — overlay workflow & price-checking UX
