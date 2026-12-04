@@ -1,0 +1,85 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/*",
+    "apps/*",
+]
+default-members = ["apps/poqol"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MixailStormRage/POQOL"
+
+[workspace.dependencies]
+# Active workspace crates
+core-types = { path = "crates/core-types" }
+# Planned crate wiring (uncomment as each stage is connected in apps/poqol):
+# item-parser = { path = "crates/item-parser" }
+# trade-client = { path = "crates/trade-client" }
+# regex-gen = { path = "crates/regex-gen" }
+# mod-db = { path = "crates/mod-db" }
+# log-watcher = { path = "crates/log-watcher" }
+# win-platform = { path = "crates/win-platform" }
+
+# UI (Slint)
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "raw-window-handle-06",
+] }
+slint-build = "1.19.1"
+
+# Networking, serialization & file watching
+reqwest = { version = "0.13", default-features = false, features = [
+    "native-tls",
+    "charset",
+    "http2",
+    "system-proxy",
+    "json",
+    "gzip",
+] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+notify = "9.0"
+
+# Logging & error handling
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Planned dependencies for Stages 1-6 (verified versions; uncomment as needed):
+# tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+# winnow = "1.0"
+# directories = "6.0"
+# windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# global-hotkey = "0.11"
+# arboard = "3.7"
+# enigo = "0.6"
+# tray-icon = "0.28"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,65 @@
+import { Button, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Path of Quality of Life (PoQoL)";
+    preferred-width: 440px;
+    preferred-height: 240px;
+    background: #141210;
+
+    in property <string> app-version: "0.1.0";
+    in property <string> status-text: "Workspace ready — Rust + Slint";
+
+    callback close-requested();
+
+    Rectangle {
+        border-width: 1px;
+        border-color: #3d3326;
+        border-radius: 6px;
+        background: #1a1714;
+
+        VerticalBox {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: "Path of Quality of Life";
+                color: #dfcf99;
+                font-size: 20px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: "v" + root.app-version + " • Path of Exile 2 Native Overlay";
+                color: #9e9178;
+                font-size: 13px;
+            }
+
+            Rectangle {
+                height: 1px;
+                background: #2f281f;
+            }
+
+            Text {
+                text: root.status-text;
+                color: #d6d0c4;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+            }
+
+            HorizontalBox {
+                alignment: end;
+
+                Button {
+                    text: "Close";
+                    clicked => {
+                        root.close-requested();
+                    }
+                }
+            }
+        }
+    }
+}

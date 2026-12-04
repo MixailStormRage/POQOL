@@ -1,0 +1,17 @@
+[package]
+name = "core-types"
+description = "Shared domain types and configuration models for Path of Quality of Life (PoQoL)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
