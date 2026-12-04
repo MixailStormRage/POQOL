@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Path of Quality of Life (PoQoL) — Native Path of Exile 2 Overlay</title>
+  <meta
+    name="description"
+    content="Lightweight, native Path of Exile 2 overlay built with Rust and Slint. Price checker, EN & RU parsing, regex generator, modifier pool viewer, and trade assistant."
+  />
+  <meta property="og:title" content="Path of Quality of Life (PoQoL)" />
+  <meta
+    property="og:description"
+    content="Lightweight native Path of Exile 2 overlay built with Rust + Slint. No Electron, no Overwolf."
+  />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#" class="brand">
+        <img src="favicon.svg" alt="PoQoL emblem" />
+        <span>PoQoL</span>
+        <span class="brand-tag">PoE 2</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#features" data-i18n="navFeatures">Features</a>
+        <a href="#architecture" data-i18n="navArchitecture">Architecture</a>
+        <a href="#install" data-i18n="navInstall">Build &amp; Setup</a>
+        <a href="#credits" data-i18n="navCredits">Credits</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="ru">RU</button>
+        </div>
+        <a
+          class="btn btn-secondary btn-sm"
+          href="https://github.com/MixailStormRage/POQOL"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span data-i18n="heroEyebrow">Work in Progress • Free &amp; Open Source (GPL-3.0)</span>
+          </div>
+          <h1 data-i18n="heroTitle">Path of Quality of Life</h1>
+          <p class="hero-lead" data-i18n="heroLead">
+            A lightweight, native Path of Exile 2 overlay built with Rust and Slint. Instant price
+            checks, compact regex generation, modifier pool inspection, and trade whispers — without
+            Chromium or Overwolf bloat.
+          </p>
+
+          <div class="hero-cta">
+            <a
+              id="download-btn"
+              class="btn btn-primary"
+              href="https://github.com/MixailStormRage/POQOL/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="ctaDownload"
+            >
+              Releases on GitHub
+            </a>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/MixailStormRage/POQOL"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="ctaSource"
+            >
+              View Source Code
+            </a>
+          </div>
+
+          <div class="release-meta">
+            <span id="release-status">Status: Active Development (v0.1.0)</span>
+            <span>•</span>
+            <span data-i18n="releasePlatform">Windows 10 / 11 (x64)</span>
+            <span>•</span>
+            <span data-i18n="releaseLicense">GPL-3.0 License</span>
+          </div>
+        </div>
+
+        <aside class="overlay-preview" aria-label="Interactive overlay preview">
+          <div class="overlay-titlebar">
+            <div class="overlay-title">
+              <span>PoQoL Overlay</span>
+            </div>
+            <span class="overlay-pill" data-i18n="previewBadge">NO-ACTIVATE</span>
+          </div>
+
+          <div class="overlay-tabs" role="tablist">
+            <button
+              type="button"
+              class="overlay-tab active"
+              data-tab="price"
+              role="tab"
+              aria-selected="true"
+              data-i18n="tabPrice"
+            >
+              Price Check
+            </button>
+            <button
+              type="button"
+              class="overlay-tab"
+              data-tab="regex"
+              role="tab"
+              aria-selected="false"
+              data-i18n="tabRegex"
+            >
+              Regex
+            </button>
+            <button
+              type="button"
+              class="overlay-tab"
+              data-tab="mods"
+              role="tab"
+              aria-selected="false"
+              data-i18n="tabMods"
+            >
+              Mod Pool
+            </button>
+            <button
+              type="button"
+              class="overlay-tab"
+              data-tab="trade"
+              role="tab"
+              aria-selected="false"
+              data-i18n="tabTrade"
+            >
+              Trade
+            </button>
+          </div>
+
+          <div class="overlay-body">
+            <!-- Price Check mockup -->
+            <div id="panel-price" class="preview-panel active" role="tabpanel">
+              <div class="item-banner">
+                <div class="item-name">Vortex Shell • Expert Hexer's Robe</div>
+                <div class="item-sub" data-i18n="previewItemSub">
+                  Item Level: 82 • Body Armour • RU / EN
+                </div>
+              </div>
+
+              <div class="mod-list">
+                <div class="mod-row">
+                  <span class="mod-text">+118 to maximum Life</span>
+                  <span class="mod-val">min: 110</span>
+                </div>
+                <div class="mod-row">
+                  <span class="mod-text">+44% to Lightning Resistance</span>
+                  <span class="mod-val">min: 40</span>
+                </div>
+                <div class="mod-row">
+                  <span class="mod-text">+38% to Cold Resistance</span>
+                  <span class="mod-val">min: 35</span>
+                </div>
+              </div>
+
+              <div class="price-grid">
+                <div class="price-cell">
+                  <strong>2.0 div</strong>
+                  <span data-i18n="previewFloor">Floor</span>
+                </div>
+                <div class="price-cell">
+                  <strong>3.5 div</strong>
+                  <span data-i18n="previewMedian">Median</span>
+                </div>
+                <div class="price-cell">
+                  <strong>18</strong>
+                  <span data-i18n="previewListed">Listed</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Regex mockup -->
+            <div id="panel-regex" class="preview-panel" role="tabpanel">
+              <div class="regex-box">"rarity.*([89]\d|\d{3})%" !"ele.*pen|less.*recov"</div>
+              <div class="regex-chips">
+                <span class="chip chip-include">+ Item Rarity ≥ 80%</span>
+                <span class="chip chip-exclude">! Elemental Penetration</span>
+                <span class="chip chip-exclude">! Less Recovery Rate</span>
+              </div>
+              <div class="regex-footer">
+                <span data-i18n="previewRegexHint">Auto-paste into PoE 2 search (Ctrl+F → Ctrl+V)</span>
+                <code>52 / 250</code>
+              </div>
+            </div>
+
+            <!-- Mod DB mockup -->
+            <div id="panel-mods" class="preview-panel" role="tabpanel">
+              <div class="moddb-cols">
+                <div class="moddb-col">
+                  <h4 data-i18n="previewPrefixes">Prefixes (2/3)</h4>
+                  <div class="tier-row">
+                    <span>+# Maximum Life</span>
+                    <span class="tier-badge">T1 • ilvl 82</span>
+                  </div>
+                  <div class="tier-row">
+                    <span>#% Energy Shield</span>
+                    <span class="tier-badge">T1 • ilvl 81</span>
+                  </div>
+                  <div class="tier-row">
+                    <span>+# Spirit</span>
+                    <span class="tier-badge">T2 • ilvl 75</span>
+                  </div>
+                </div>
+                <div class="moddb-col">
+                  <h4 data-i18n="previewSuffixes">Suffixes (2/3)</h4>
+                  <div class="tier-row">
+                    <span>#% Fire Resistance</span>
+                    <span class="tier-badge">T1 • ilvl 82</span>
+                  </div>
+                  <div class="tier-row">
+                    <span>#% Chaos Resistance</span>
+                    <span class="tier-badge">T1 • ilvl 81</span>
+                  </div>
+                  <div class="tier-row">
+                    <span>+# Intelligence</span>
+                    <span class="tier-badge">T2 • ilvl 74</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Trade Assistant mockup -->
+            <div id="panel-trade" class="preview-panel" role="tabpanel">
+              <div class="whisper-card">
+                <div class="whisper-head">
+                  <strong>@ExileTrader99</strong>
+                  <span data-i18n="previewWhisperAge">just now</span>
+                </div>
+                <div class="whisper-msg">
+                  Hi, I would like to buy your Expert Hexer's Robe listed for 3 divine in Standard.
+                </div>
+                <div class="macro-row">
+                  <span class="macro-btn">/invite</span>
+                  <span class="macro-btn">/tradewith</span>
+                  <span class="macro-btn">1 sec</span>
+                  <span class="macro-btn">/kick</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="Key highlights">
+      <div class="container metrics-grid">
+        <div class="metric-card">
+          <div class="metric-value" data-i18n="metricRamVal">~25–50 MB</div>
+          <div class="metric-label" data-i18n="metricRamLabel">
+            RAM footprint vs 150–300+ MB Electron overlays
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-i18n="metricLangVal">EN + RU</div>
+          <div class="metric-label" data-i18n="metricLangLabel">
+            Native clipboard parsing for English &amp; Russian clients
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-i18n="metricUiVal">Rust + Slint</div>
+          <div class="metric-label" data-i18n="metricUiLabel">
+            Native GPU-accelerated UI with zero browser engine
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-i18n="metricArchVal">7 Crates</div>
+          <div class="metric-label" data-i18n="metricArchLabel">
+            Modular, unit-tested Cargo workspace architecture
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="featuresTitle">Everything you need in one lightweight overlay</h2>
+          <p data-i18n="featuresSub">
+            Designed around Path of Exile 2 workflows so you stay inside the game without alt-tabbing.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">◈</div>
+            <h3 data-i18n="feat1Title">Price Checker (Trade API)</h3>
+            <p data-i18n="feat1Desc">
+              Instant price lookup for the item under your cursor via hotkey, with mod checkboxes,
+              min/max roll ranges, and strict rate-limit handling.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">⌘</div>
+            <h3 data-i18n="feat2Title">EN &amp; RU Client Support</h3>
+            <p data-i18n="feat2Desc">
+              Accurate item rarity, base type, implicit, explicit, and enchant parsing across both
+              English and Russian PoE 2 clients.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">.*</div>
+            <h3 data-i18n="feat3Title">Built-in Regex Generator</h3>
+            <p data-i18n="feat3Desc">
+              Generate minimized regular expressions for waystones, stash tabs, vendors, and
+              crafting bases with character-limit tracking and one-click auto-paste.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">✦</div>
+            <h3 data-i18n="feat4Title">Modifier Pool Viewer (Mod DB)</h3>
+            <p data-i18n="feat4Desc">
+              Browse available prefixes and suffixes for your item base, filter tiers by ilvl,
+              inspect roll weights, and highlight blocked mod groups.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">⇄</div>
+            <h3 data-i18n="feat5Title">Trade Assistant (Client.txt)</h3>
+            <p data-i18n="feat5Desc">
+              Real-time incoming trade whisper notifications in a compact widget with quick macro
+              buttons (/invite, /tradewith, /kick).
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">▣</div>
+            <h3 data-i18n="feat6Title">Zero Focus Steal</h3>
+            <p data-i18n="feat6Desc">
+              Native Win32 WS_EX_NOACTIVATE &amp; WS_EX_TOPMOST overlay that stays above Windowed
+              Fullscreen without interrupting gameplay controls.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="archTitle">Built for speed and maintainability</h2>
+          <p data-i18n="archSub">
+            Core domain logic is cleanly separated from the UI inside dedicated Cargo workspace
+            crates.
+          </p>
+        </div>
+
+        <div class="two-col" id="install">
+          <div class="panel">
+            <h3 data-i18n="stackHeading">Technology Stack</h3>
+            <ul class="stack-list">
+              <li data-i18n-html="stack1">
+                <strong>Language:</strong> Rust (Edition 2024, Cargo Workspace)
+              </li>
+              <li data-i18n-html="stack2">
+                <strong>Native UI:</strong> Slint (<code>winit</code> backend, <code>femtovg</code> +
+                software fallback)
+              </li>
+              <li data-i18n-html="stack3">
+                <strong>Windows Layer:</strong> <code>windows-rs</code>, <code>global-hotkey</code>,
+                <code>arboard</code>, <code>enigo</code>, <code>tray-icon</code>
+              </li>
+              <li data-i18n-html="stack4">
+                <strong>Async &amp; API:</strong> <code>tokio</code>, <code>reqwest</code>,
+                <code>serde</code>
+              </li>
+              <li data-i18n-html="stack5">
+                <strong>Parsing &amp; Logs:</strong> <code>winnow</code>, <code>notify</code>
+              </li>
+            </ul>
+          </div>
+
+          <div class="panel">
+            <h3 data-i18n="reqHeading">Requirements &amp; Build from Source</h3>
+            <ul class="req-list">
+              <li data-i18n-html="req1"><strong>OS:</strong> Windows 10 or Windows 11 (x64)</li>
+              <li data-i18n-html="req2">
+                <strong>Game Display Mode:</strong> <strong>Windowed Fullscreen</strong> or
+                <strong>Windowed</strong> (exclusive fullscreen blocks overlays on Windows)
+              </li>
+              <li data-i18n-html="req3">
+                <strong>Rust Toolchain:</strong> Rust 1.95+ via <code>rustup</code> to build from
+                source
+              </li>
+            </ul>
+
+            <div class="code-box">
+              <button type="button" id="copy-build-cmd" class="copy-btn" data-i18n="copyBtn">
+                Copy
+              </button>
+              <pre id="build-cmd">git clone https://github.com/MixailStormRage/POQOL.git
+cd POQOL
+cargo run --release</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="credits" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="creditsTitle">Authors &amp; Community Inspiration</h2>
+          <p data-i18n="creditsSub">
+            Maintained by MixailStormRage and inspired by the Path of Exile 2 open-source community.
+          </p>
+        </div>
+
+        <div class="credits-grid">
+          <a
+            class="credit-card"
+            href="https://kvan7.github.io/Exiled-Exchange-2/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <strong>Exiled Exchange 2</strong>
+            <span data-i18n="credit1Desc">Overlay workflow &amp; price-checking UX inspiration</span>
+          </a>
+          <a
+            class="credit-card"
+            href="https://vudirvp-sketch.github.io/poe2-regex-ru"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <strong>poe2-regex-ru</strong>
+            <span data-i18n="credit2Desc">
+              Russian regex generation logic &amp; localization ideas
+            </span>
+          </a>
+          <a
+            class="credit-card"
+            href="https://poe2db.tw/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <strong>PoE2DB</strong>
+            <span data-i18n="credit3Desc">Modifier pool structure &amp; crafting reference</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-inner">
+        <div>
+          <strong>Path of Quality of Life (PoQoL)</strong> •
+          <a
+            href="https://github.com/MixailStormRage"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            MixailStormRage
+          </a>
+        </div>
+        <div>
+          <a
+            href="https://github.com/MixailStormRage/POQOL/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="footerLicense"
+          >
+            Licensed under GNU GPL-3.0
+          </a>
+        </div>
+      </div>
+      <div class="footer-disclaimer" data-i18n="footerDisclaimer">
+        Path of Quality of Life (PoQoL) is a fan-made open-source utility and is not affiliated with
+        Grinding Gear Games.
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
