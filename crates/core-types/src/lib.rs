@@ -6,7 +6,7 @@ pub mod locale;
 pub mod regex;
 pub mod trade;
 
-pub use config::{AppConfig, HotkeyConfig};
+pub use config::{AppConfig, HotkeyConfig, OverlayConfig};
 pub use item::{Item, ItemRarity, ModKind, StatMod};
 pub use locale::Locale;
 pub use regex::{RegexMode, RegexPreset};

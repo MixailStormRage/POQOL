@@ -1,0 +1,5 @@
+[target.x86_64-pc-windows-msvc]
+# Statically link the MSVC C runtime (VCRUNTIME140 / UCRT) so the release
+# binary runs standalone on clean Windows 10/11 machines without requiring
+# the Microsoft Visual C++ Redistributable.
+rustflags = ["-C", "target-feature=+crt-static"]

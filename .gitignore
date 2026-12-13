@@ -44,8 +44,11 @@ perf.data*
 *.bak
 .cache/
 
-# Local planning notes
+# Local planning notes & reference repositories
 /poe2-overlay-plan.md
+/Others/
+/others/
+/dist/
 
 # ==============================================================================
 # IDEs & Editors

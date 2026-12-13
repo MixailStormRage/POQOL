@@ -1,62 +1,478 @@
-import { Button, VerticalBox, HorizontalBox } from "std-widgets.slint";
+component StatusPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <color> active-bg: #1c3a29;
+    in property <color> active-border: #3d8b5e;
+    in property <color> active-fg: #8ce0ad;
+    in property <color> inactive-bg: #241f1a;
+    in property <color> inactive-border: #3f3529;
+    in property <color> inactive-fg: #8c7f6b;
+
+    height: 22px;
+    border-radius: 4px;
+    border-width: 1px;
+    background: root.active ? root.active-bg : root.inactive-bg;
+    border-color: root.active ? root.active-border : root.inactive-border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.active ? root.active-fg : root.inactive-fg;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 28px;
+    border-radius: 4px;
+    border-width: 1px;
+    background: touch.pressed
+        ? #33291d
+        : touch.has-hover
+            ? (root.danger ? #4a2020 : (root.active ? #3c301c : #2a231b))
+            : (root.danger ? #331717 : (root.active ? #2f2617 : #1f1a15));
+    border-color: root.danger
+        ? #8a3a3a
+        : (root.active ? #c8a85c : #473a28);
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.danger ? #f0a1a1 : (root.active ? #f2dfb0 : #dfd5c2);
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component SectionCard inherits Rectangle {
+    in property <string> heading;
+
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #2f271d;
+    background: #1a1612d9;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+
+        Text {
+            text: root.heading;
+            color: #c8b27d;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+        }
+
+        @children
+    }
+}
 
 export component AppWindow inherits Window {
     title: "Path of Quality of Life (PoQoL)";
-    preferred-width: 440px;
-    preferred-height: 240px;
-    background: #141210;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 560px;
+    height: 556px;
 
     in property <string> app-version: "0.1.0";
-    in property <string> status-text: "Workspace ready — Rust + Slint";
+    in property <bool> click-through: false;
+    in property <bool> follow-game-focus: true;
 
-    callback close-requested();
+    in property <bool> game-running: false;
+    in property <bool> game-focused: false;
+    in property <string> game-status-badge: "Not Detected";
+    in property <string> game-process-text: "Waiting for PathOfExile* process...";
+    in property <string> game-bounds-text: "—";
+    in property <string> foreground-text: "—";
+
+    in property <bool> uipi-warning: false;
+    in property <string> elevation-text: "Checking elevation...";
+
+    in property <string> hwnd-text: "Pending...";
+    in property <bool> flag-noactivate: false;
+    in property <bool> flag-topmost: false;
+    in property <bool> flag-layered: false;
+    in property <bool> flag-transparent: false;
+
+    in property <string> toggle-hotkey-text: "Shift+Space";
+    in property <bool> toggle-hotkey-ok: true;
+    in property <string> clickthrough-hotkey-text: "Ctrl+Shift+T";
+    in property <bool> clickthrough-hotkey-ok: true;
+    in property <string> config-path-text: "%LOCALAPPDATA%\\PoQoL\\config.toml";
+    in property <string> config-warning-text: "";
+
+    callback drag-window-requested();
+    callback toggle-click-through-requested();
+    callback toggle-follow-focus-requested();
+    callback open-config-dir-requested();
+    callback refresh-diagnostics-requested();
+    callback hide-requested();
+    callback quit-requested();
 
     Rectangle {
-        border-width: 1px;
-        border-color: #3d3326;
-        border-radius: 6px;
-        background: #1a1714;
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: 8px;
+        border-width: root.click-through ? 2px : 1.5px;
+        border-color: root.click-through ? #d4af37 : #4d3e28;
+        background: root.click-through ? #12100eb8 : #12100ee8;
 
-        VerticalBox {
-            padding: 20px;
-            spacing: 12px;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
 
-            Text {
-                text: "Path of Quality of Life";
-                color: #dfcf99;
-                font-size: 20px;
-                font-weight: 700;
-            }
-
-            Text {
-                text: "v" + root.app-version + " • Path of Exile 2 Native Overlay";
-                color: #9e9178;
-                font-size: 13px;
-            }
-
+            // Draggable titlebar
             Rectangle {
-                height: 1px;
-                background: #2f281f;
+                height: 34px;
+                border-radius: 6px;
+                background: #1d1813ee;
+                border-width: 1px;
+                border-color: #362c1e;
+
+                TouchArea {
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                            root.drag-window-requested();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 9px;
+                            height: 9px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 5px;
+                            background: root.game-focused
+                                ? #4cd97b
+                                : (root.game-running ? #e5a93c : #7a6f5d);
+                        }
+
+                        Text {
+                            text: "PoQoL Overlay";
+                            color: #dfcf99;
+                            font-size: 14px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: "v" + root.app-version + " • Troubleshooting";
+                            color: #9e9178;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        padding-top: 3px;
+                        padding-bottom: 3px;
+
+                        ActionButton {
+                            label: "Hide";
+                            clicked => {
+                                root.hide-requested();
+                            }
+                        }
+
+                        ActionButton {
+                            label: "×";
+                            danger: true;
+                            clicked => {
+                                root.quit-requested();
+                            }
+                        }
+                    }
+                }
             }
 
-            Text {
-                text: root.status-text;
-                color: #d6d0c4;
-                font-size: 14px;
-                wrap: word-wrap;
+            // Click-through mode reminder banner
+            if root.click-through: Rectangle {
+                height: 28px;
+                border-radius: 5px;
+                background: #332710ee;
+                border-width: 1px;
+                border-color: #c8a238;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+
+                    Text {
+                        text: "Click-Through ACTIVE — press " + root.clickthrough-hotkey-text + " or use tray icon to interact";
+                        color: #f6df98;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // UIPI administrator mismatch warning
+            if root.uipi-warning: Rectangle {
+                min-height: 36px;
+                border-radius: 5px;
+                background: #3d1616ee;
+                border-width: 1px;
+                border-color: #b84242;
+
+                HorizontalLayout {
+                    padding: 8px;
+
+                    Text {
+                        text: "⚠ " + root.elevation-text;
+                        color: #ffb8b8;
+                        font-size: 11px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Config warning banner (if TOML parse error occurred)
+            if root.config-warning-text != "": Rectangle {
+                min-height: 28px;
+                border-radius: 5px;
+                background: #382510ee;
+                border-width: 1px;
+                border-color: #b87c32;
+
+                HorizontalLayout {
+                    padding: 6px;
+
+                    Text {
+                        text: "⚠ " + root.config-warning-text;
+                        color: #f5cd95;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Section 1: Game Window & PID Focus Gate
+            SectionCard {
+                heading: "GAME WINDOW & PID FOCUS GATE (PathOfExile*)";
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    Text {
+                        text: root.game-process-text;
+                        color: #e6dfd1;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+
+                    StatusPill {
+                        label: root.game-status-badge;
+                        active: root.game-focused;
+                        inactive-bg: root.game-running ? #362914 : #241f1a;
+                        inactive-border: root.game-running ? #8c6a2b : #3f3529;
+                        inactive-fg: root.game-running ? #e8c374 : #8c7f6b;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    Text {
+                        text: "Viewport: " + root.game-bounds-text;
+                        color: #b3a792;
+                        font-size: 11px;
+                    }
+                }
+
+                Text {
+                    text: "Foreground: " + root.foreground-text;
+                    color: #9e9178;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+
+            // Section 2: Elevation & Display Mode
+            SectionCard {
+                heading: "ELEVATION (UIPI) & DISPLAY MODE";
+
+                Text {
+                    text: root.elevation-text;
+                    color: root.uipi-warning ? #ffadad : #d7d0c3;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: "PoE 2 must run in Windowed Fullscreen (or Windowed). Exclusive Fullscreen blocks Windows overlays.";
+                    color: #8f836e;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Section 3: Win32 Overlay HWND Flags
+            SectionCard {
+                heading: "WIN32 OVERLAY WINDOW FLAGS";
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "HWND: " + root.hwnd-text;
+                        color: #d7d0c3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+
+                        StatusPill {
+                            label: "NOACTIVATE";
+                            active: root.flag-noactivate;
+                        }
+
+                        StatusPill {
+                            label: "TOPMOST";
+                            active: root.flag-topmost;
+                        }
+
+                        StatusPill {
+                            label: "LAYERED";
+                            active: root.flag-layered;
+                        }
+
+                        StatusPill {
+                            label: "TRANSPARENT";
+                            active: root.flag-transparent;
+                            active-bg: #3b2d12;
+                            active-border: #c8a238;
+                            active-fg: #f6df98;
+                        }
+                    }
+                }
+            }
+
+            // Section 4: Global Hotkeys & Config
+            SectionCard {
+                heading: "HOTKEYS & CONFIGURATION";
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    StatusPill {
+                        label: "Toggle: " + root.toggle-hotkey-text;
+                        active: root.toggle-hotkey-ok;
+                        inactive-bg: #3b1818;
+                        inactive-border: #a64444;
+                        inactive-fg: #f0a8a8;
+                    }
+
+                    StatusPill {
+                        label: "Click-Through: " + root.clickthrough-hotkey-text;
+                        active: root.clickthrough-hotkey-ok;
+                        inactive-bg: #3b1818;
+                        inactive-border: #a64444;
+                        inactive-fg: #f0a8a8;
+                    }
+                }
+
+                Text {
+                    text: "Config: " + root.config-path-text;
+                    color: #9e9178;
+                    font-size: 11px;
+                    overflow: elide;
+                }
             }
 
             Rectangle {
                 vertical-stretch: 1;
             }
 
-            HorizontalBox {
-                alignment: end;
+            // Footer controls
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: space-between;
 
-                Button {
-                    text: "Close";
-                    clicked => {
-                        root.close-requested();
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    ActionButton {
+                        label: root.click-through ? "Click-Through: ON" : "Click-Through: OFF";
+                        active: root.click-through;
+                        clicked => {
+                            root.toggle-click-through-requested();
+                        }
+                    }
+
+                    ActionButton {
+                        label: root.follow-game-focus ? "Auto-Hide: ON" : "Auto-Hide: OFF";
+                        active: root.follow-game-focus;
+                        clicked => {
+                            root.toggle-follow-focus-requested();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    ActionButton {
+                        label: "Config Dir";
+                        clicked => {
+                            root.open-config-dir-requested();
+                        }
+                    }
+
+                    ActionButton {
+                        label: "Refresh";
+                        clicked => {
+                            root.refresh-diagnostics-requested();
+                        }
                     }
                 }
             }
