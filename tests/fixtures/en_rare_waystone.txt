@@ -1,0 +1,29 @@
+Item Class: Waystones
+Rarity: Rare
+Blasted Control
+Waystone (Tier 16)
+--------
+Revives Available: 0 (augmented)
+Pack Size: +20% (augmented)
+Magic Monsters: +30% (augmented)
+Rare Monsters: +71% (augmented)
+Waystone Drop Chance: +90% (augmented)
+Item Rarity: +17% (augmented)
+Monster Rarity: +32% (augmented)
+Monster Effectiveness: +45% (augmented)
+--------
+Item Level: 79
+--------
+{ Prefix Modifier "Painful" (Tier: 1) }
+30(26-30)% increased Monster Damage
+{ Prefix Modifier "Enduring" (Tier: 1) }
+Monsters are Armoured
+{ Prefix Modifier "Slowing" (Tier: 1) }
+Players are periodically Cursed with Temporal Chains — Unscalable Value
+{ Suffix Modifier "of the Unwavering" (Tier: 1) }
+Monsters have 71(70-79)% increased Ailment Threshold
+Monsters have 72(70-79)% increased Stun Threshold
+--------
+Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.
+--------
+Corrupted

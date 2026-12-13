@@ -15,6 +15,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 core-types.workspace = true
 directories.workspace = true
+item-parser.workspace = true
 raw-window-handle.workspace = true
 slint.workspace = true
 tokio.workspace = true

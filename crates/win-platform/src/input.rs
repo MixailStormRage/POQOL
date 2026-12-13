@@ -1,0 +1,131 @@
+//! Low-level Windows keyboard input helpers built directly on Win32 `SendInput`.
+//!
+//! Strictly adheres to GGG ToS: only single-action local UI copy/paste helpers
+//! (`Ctrl+Alt+C` / `Ctrl+C` for item inspection).
+
+use crate::PlatformError;
+
+#[cfg(windows)]
+mod imp {
+    use std::mem::size_of;
+    use std::thread;
+    use std::time::Duration;
+
+    use tracing::debug;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+        KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+        VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    };
+
+    use crate::PlatformError;
+
+    fn is_vk_down(vk: VIRTUAL_KEY) -> bool {
+        // SAFETY: `GetAsyncKeyState` is thread-safe and accepts any virtual key code.
+        (unsafe { GetAsyncKeyState(i32::from(vk.0)) } as u16 & 0x8000) != 0
+    }
+
+    fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
+        let flags = if key_up {
+            KEYEVENTF_KEYUP
+        } else {
+            KEYBD_EVENT_FLAGS(0)
+        };
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn dispatch_inputs(inputs: &[INPUT]) -> Result<(), PlatformError> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        // SAFETY: `inputs` is a valid contiguous slice of initialized `INPUT` structs.
+        let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            return Err(PlatformError::Input(format!(
+                "SendInput delivered {sent}/{} keyboard events (UIPI or desktop lock?)",
+                inputs.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Emulates `Ctrl+Alt+C` (when `advanced == true`) or `Ctrl+C` (when `advanced == false`)
+    /// so Path of Exile 2 copies the hovered item's text to the clipboard.
+    pub fn send_copy_item_shortcut(advanced: bool) -> Result<(), PlatformError> {
+        // Release interfering modifiers that may still be held from the user's trigger hotkey
+        // (for instance Shift or Win, or Alt when falling back to plain Ctrl+C).
+        let mut cleanup = Vec::new();
+        for vk in [VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN] {
+            if is_vk_down(vk) {
+                cleanup.push(key_input(vk, true));
+            }
+        }
+        if !advanced {
+            for vk in [VK_LMENU, VK_RMENU] {
+                if is_vk_down(vk) {
+                    cleanup.push(key_input(vk, true));
+                }
+            }
+        }
+        if !cleanup.is_empty() {
+            dispatch_inputs(&cleanup)?;
+            thread::sleep(Duration::from_millis(8));
+        }
+
+        let ctrl_already_down = is_vk_down(VK_LCONTROL) || is_vk_down(VK_RCONTROL);
+        let alt_already_down = is_vk_down(VK_LMENU) || is_vk_down(VK_RMENU);
+
+        let mut press = Vec::with_capacity(3);
+        if !ctrl_already_down {
+            press.push(key_input(VK_LCONTROL, false));
+        }
+        if advanced && !alt_already_down {
+            press.push(key_input(VK_LMENU, false));
+        }
+        press.push(key_input(VK_C, false));
+        dispatch_inputs(&press)?;
+
+        // Hold briefly so PoE 2's input loop reliably registers the chord before release.
+        thread::sleep(Duration::from_millis(18));
+
+        let mut release = Vec::with_capacity(3);
+        release.push(key_input(VK_C, true));
+        if advanced && !alt_already_down {
+            release.push(key_input(VK_LMENU, true));
+        }
+        if !ctrl_already_down {
+            release.push(key_input(VK_LCONTROL, true));
+        }
+        dispatch_inputs(&release)?;
+
+        debug!(
+            advanced,
+            ctrl_already_down, alt_already_down, "Emulated item copy shortcut"
+        );
+        Ok(())
+    }
+}
+
+/// Emulates `Ctrl+Alt+C` (`advanced = true`) or `Ctrl+C` (`advanced = false`) via Win32 `SendInput`.
+pub fn send_copy_item_shortcut(advanced: bool) -> Result<(), PlatformError> {
+    #[cfg(windows)]
+    {
+        imp::send_copy_item_shortcut(advanced)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = advanced;
+        Err(PlatformError::UnsupportedPlatform)
+    }
+}

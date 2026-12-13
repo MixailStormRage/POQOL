@@ -1,0 +1,24 @@
+Item Class: Spears
+Rarity: Rare
+Viper Fang
+Winged Spear
+--------
+Physical Damage: 85-165 (augmented)
+Critical Hit Chance: 6.50%
+Attacks per Second: 1.55 (augmented)
+--------
+Requires: Level 72, 90 Str, 110 Dex
+--------
+Sockets: S
+--------
+Item Level: 81
+--------
+18% increased Physical Damage (rune)
+--------
+Grants Skill: Spear Throw
+--------
+142% increased Physical Damage (forgemarked)
+16% increased Attack Speed
++24 to Dexterity
+--------
+Forgemarked

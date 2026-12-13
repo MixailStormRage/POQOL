@@ -1,3 +1,14 @@
+import { ListView } from "std-widgets.slint";
+
+export struct ParsedModRow {
+    badge: string,
+    tier-text: string,
+    text: string,
+    meta-text: string,
+    is-special: bool,
+    is-local: bool,
+}
+
 component StatusPill inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
@@ -69,6 +80,41 @@ component ActionButton inherits Rectangle {
     }
 }
 
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 4px;
+    border-width: 1px;
+    background: root.selected
+        ? #2f2617
+        : (touch.has-hover ? #231e18 : #171310);
+    border-color: root.selected ? #c8a85c : #332a1e;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.selected ? #f2dfb0 : #9e9178;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component SectionCard inherits Rectangle {
     in property <string> heading;
 
@@ -98,13 +144,15 @@ export component AppWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    width: 560px;
-    height: 556px;
+    width: 580px;
+    height: 600px;
 
     in property <string> app-version: "0.1.0";
+    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Item Inspector
     in property <bool> click-through: false;
     in property <bool> follow-game-focus: true;
 
+    // Diagnostics / Troubleshooting properties
     in property <bool> game-running: false;
     in property <bool> game-focused: false;
     in property <string> game-status-badge: "Not Detected";
@@ -125,14 +173,30 @@ export component AppWindow inherits Window {
     in property <bool> toggle-hotkey-ok: true;
     in property <string> clickthrough-hotkey-text: "Ctrl+Shift+T";
     in property <bool> clickthrough-hotkey-ok: true;
+    in property <string> pricecheck-hotkey-text: "Ctrl+D";
+    in property <bool> pricecheck-hotkey-ok: true;
     in property <string> config-path-text: "%LOCALAPPDATA%\\PoQoL\\config.toml";
     in property <string> config-warning-text: "";
+
+    // Stage 2 Item Inspector properties
+    in property <bool> has-parsed-item: false;
+    in property <string> capture-status-text: "Hover an item in PoE 2 and press Ctrl+D, or click Parse Clipboard.";
+    in property <bool> capture-has-error: false;
+    in property <string> item-title: "";
+    in property <string> item-subtitle: "";
+    in property <color> item-rarity-color: #dfcf99;
+    in property <string> item-meta-line: "";
+    in property <string> item-stats-line: "";
+    in property <string> item-flags-line: "";
+    in property <string> item-affix-summary: "";
+    in property <[ParsedModRow]> parsed-mods: [];
 
     callback drag-window-requested();
     callback toggle-click-through-requested();
     callback toggle-follow-focus-requested();
     callback open-config-dir-requested();
     callback refresh-diagnostics-requested();
+    callback parse-clipboard-requested();
     callback hide-requested();
     callback quit-requested();
 
@@ -195,7 +259,7 @@ export component AppWindow inherits Window {
                         }
 
                         Text {
-                            text: "v" + root.app-version + " • Troubleshooting";
+                            text: "v" + root.app-version;
                             color: #9e9178;
                             font-size: 11px;
                             vertical-alignment: center;
@@ -225,9 +289,43 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Tab bar
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    TabButton {
+                        label: "Troubleshooting";
+                        selected: root.active-tab == 0;
+                        clicked => {
+                            root.active-tab = 0;
+                        }
+                    }
+
+                    TabButton {
+                        label: root.has-parsed-item ? "Item Inspector •" : "Item Inspector";
+                        selected: root.active-tab == 1;
+                        clicked => {
+                            root.active-tab = 1;
+                        }
+                    }
+                }
+
+                if root.active-tab == 1: ActionButton {
+                    label: "Parse Clipboard";
+                    active: true;
+                    clicked => {
+                        root.parse-clipboard-requested();
+                    }
+                }
+            }
+
             // Click-through mode reminder banner
             if root.click-through: Rectangle {
-                height: 28px;
+                height: 26px;
                 border-radius: 5px;
                 background: #332710ee;
                 border-width: 1px;
@@ -250,7 +348,7 @@ export component AppWindow inherits Window {
 
             // UIPI administrator mismatch warning
             if root.uipi-warning: Rectangle {
-                min-height: 36px;
+                min-height: 34px;
                 border-radius: 5px;
                 background: #3d1616ee;
                 border-width: 1px;
@@ -270,167 +368,342 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // Config warning banner (if TOML parse error occurred)
-            if root.config-warning-text != "": Rectangle {
-                min-height: 28px;
-                border-radius: 5px;
-                background: #382510ee;
-                border-width: 1px;
-                border-color: #b87c32;
+            // TAB 0: TROUBLESHOOTING
+            if root.active-tab == 0: VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
 
-                HorizontalLayout {
-                    padding: 6px;
+                if root.config-warning-text != "": Rectangle {
+                    min-height: 28px;
+                    border-radius: 5px;
+                    background: #382510ee;
+                    border-width: 1px;
+                    border-color: #b87c32;
 
-                    Text {
-                        text: "⚠ " + root.config-warning-text;
-                        color: #f5cd95;
-                        font-size: 11px;
-                        wrap: word-wrap;
-                    }
-                }
-            }
+                    HorizontalLayout {
+                        padding: 6px;
 
-            // Section 1: Game Window & PID Focus Gate
-            SectionCard {
-                heading: "GAME WINDOW & PID FOCUS GATE (PathOfExile*)";
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: space-between;
-
-                    Text {
-                        text: root.game-process-text;
-                        color: #e6dfd1;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                    }
-
-                    StatusPill {
-                        label: root.game-status-badge;
-                        active: root.game-focused;
-                        inactive-bg: root.game-running ? #362914 : #241f1a;
-                        inactive-border: root.game-running ? #8c6a2b : #3f3529;
-                        inactive-fg: root.game-running ? #e8c374 : #8c7f6b;
+                        Text {
+                            text: "⚠ " + root.config-warning-text;
+                            color: #f5cd95;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
                     }
                 }
 
-                HorizontalLayout {
-                    spacing: 12px;
+                SectionCard {
+                    heading: "GAME WINDOW & PID FOCUS GATE (PathOfExile*)";
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        Text {
+                            text: root.game-process-text;
+                            color: #e6dfd1;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+
+                        StatusPill {
+                            label: root.game-status-badge;
+                            active: root.game-focused;
+                            inactive-bg: root.game-running ? #362914 : #241f1a;
+                            inactive-border: root.game-running ? #8c6a2b : #3f3529;
+                            inactive-fg: root.game-running ? #e8c374 : #8c7f6b;
+                        }
+                    }
 
                     Text {
                         text: "Viewport: " + root.game-bounds-text;
                         color: #b3a792;
                         font-size: 11px;
                     }
-                }
-
-                Text {
-                    text: "Foreground: " + root.foreground-text;
-                    color: #9e9178;
-                    font-size: 11px;
-                    overflow: elide;
-                }
-            }
-
-            // Section 2: Elevation & Display Mode
-            SectionCard {
-                heading: "ELEVATION (UIPI) & DISPLAY MODE";
-
-                Text {
-                    text: root.elevation-text;
-                    color: root.uipi-warning ? #ffadad : #d7d0c3;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-
-                Text {
-                    text: "PoE 2 must run in Windowed Fullscreen (or Windowed). Exclusive Fullscreen blocks Windows overlays.";
-                    color: #8f836e;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-            }
-
-            // Section 3: Win32 Overlay HWND Flags
-            SectionCard {
-                heading: "WIN32 OVERLAY WINDOW FLAGS";
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: space-between;
 
                     Text {
-                        text: "HWND: " + root.hwnd-text;
-                        color: #d7d0c3;
+                        text: "Foreground: " + root.foreground-text;
+                        color: #9e9178;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
+                SectionCard {
+                    heading: "ELEVATION (UIPI) & DISPLAY MODE";
+
+                    Text {
+                        text: root.elevation-text;
+                        color: root.uipi-warning ? #ffadad : #d7d0c3;
                         font-size: 12px;
-                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "PoE 2 must run in Windowed Fullscreen (or Windowed). Exclusive Fullscreen blocks Windows overlays.";
+                        color: #8f836e;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                SectionCard {
+                    heading: "WIN32 OVERLAY WINDOW FLAGS";
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        Text {
+                            text: "HWND: " + root.hwnd-text;
+                            color: #d7d0c3;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            StatusPill {
+                                label: "NOACTIVATE";
+                                active: root.flag-noactivate;
+                            }
+
+                            StatusPill {
+                                label: "TOPMOST";
+                                active: root.flag-topmost;
+                            }
+
+                            StatusPill {
+                                label: "LAYERED";
+                                active: root.flag-layered;
+                            }
+
+                            StatusPill {
+                                label: "TRANSPARENT";
+                                active: root.flag-transparent;
+                                active-bg: #3b2d12;
+                                active-border: #c8a238;
+                                active-fg: #f6df98;
+                            }
+                        }
+                    }
+                }
+
+                SectionCard {
+                    heading: "HOTKEYS & CONFIGURATION";
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        StatusPill {
+                            label: "Toggle: " + root.toggle-hotkey-text;
+                            active: root.toggle-hotkey-ok;
+                            inactive-bg: #3b1818;
+                            inactive-border: #a64444;
+                            inactive-fg: #f0a8a8;
+                        }
+
+                        StatusPill {
+                            label: "Inspect: " + root.pricecheck-hotkey-text;
+                            active: root.pricecheck-hotkey-ok;
+                            inactive-bg: #3b1818;
+                            inactive-border: #a64444;
+                            inactive-fg: #f0a8a8;
+                        }
                     }
 
                     HorizontalLayout {
-                        spacing: 4px;
+                        spacing: 6px;
 
                         StatusPill {
-                            label: "NOACTIVATE";
-                            active: root.flag-noactivate;
-                        }
-
-                        StatusPill {
-                            label: "TOPMOST";
-                            active: root.flag-topmost;
-                        }
-
-                        StatusPill {
-                            label: "LAYERED";
-                            active: root.flag-layered;
-                        }
-
-                        StatusPill {
-                            label: "TRANSPARENT";
-                            active: root.flag-transparent;
-                            active-bg: #3b2d12;
-                            active-border: #c8a238;
-                            active-fg: #f6df98;
+                            label: "Click-Through: " + root.clickthrough-hotkey-text;
+                            active: root.clickthrough-hotkey-ok;
+                            inactive-bg: #3b1818;
+                            inactive-border: #a64444;
+                            inactive-fg: #f0a8a8;
                         }
                     }
+
+                    Text {
+                        text: "Config: " + root.config-path-text;
+                        color: #9e9178;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
                 }
             }
 
-            // Section 4: Global Hotkeys & Config
-            SectionCard {
-                heading: "HOTKEYS & CONFIGURATION";
-
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    StatusPill {
-                        label: "Toggle: " + root.toggle-hotkey-text;
-                        active: root.toggle-hotkey-ok;
-                        inactive-bg: #3b1818;
-                        inactive-border: #a64444;
-                        inactive-fg: #f0a8a8;
-                    }
-
-                    StatusPill {
-                        label: "Click-Through: " + root.clickthrough-hotkey-text;
-                        active: root.clickthrough-hotkey-ok;
-                        inactive-bg: #3b1818;
-                        inactive-border: #a64444;
-                        inactive-fg: #f0a8a8;
-                    }
-                }
-
-                Text {
-                    text: "Config: " + root.config-path-text;
-                    color: #9e9178;
-                    font-size: 11px;
-                    overflow: elide;
-                }
-            }
-
-            Rectangle {
+            // TAB 1: ITEM INSPECTOR (Stage 2)
+            if root.active-tab == 1: VerticalLayout {
+                spacing: 8px;
                 vertical-stretch: 1;
+
+                Rectangle {
+                    min-height: 28px;
+                    border-radius: 5px;
+                    border-width: 1px;
+                    background: root.capture-has-error ? #361717ee : #1b1713d9;
+                    border-color: root.capture-has-error ? #9e3d3d : #332a1e;
+
+                    HorizontalLayout {
+                        padding: 7px;
+
+                        Text {
+                            text: root.capture-status-text;
+                            color: root.capture-has-error ? #f5b3b3 : #c9bea8;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if root.has-parsed-item: VerticalLayout {
+                    spacing: 8px;
+                    vertical-stretch: 1;
+
+                    // Item header card
+                    Rectangle {
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: root.item-rarity-color;
+                        background: #1b1713ee;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+
+                            Text {
+                                text: root.item-title;
+                                color: root.item-rarity-color;
+                                font-size: 15px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.item-subtitle;
+                                color: #b5a992;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+
+                            if root.item-meta-line != "": Text {
+                                text: root.item-meta-line;
+                                color: #dfd6c5;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+
+                            if root.item-stats-line != "": Text {
+                                text: root.item-stats-line;
+                                color: #8ce0ad;
+                                font-size: 12px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+
+                            if root.item-flags-line != "": Text {
+                                text: root.item-flags-line;
+                                color: #e89f6b;
+                                font-size: 11px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Modifiers list card
+                    SectionCard {
+                        heading: root.item-affix-summary != "" ? ("MODIFIERS — " + root.item-affix-summary) : "MODIFIERS";
+                        vertical-stretch: 1;
+
+                        ListView {
+                            vertical-stretch: 1;
+                            for row in root.parsed-mods: Rectangle {
+                                min-height: 36px;
+                                border-radius: 4px;
+                                background: #15120fee;
+                                border-width: 1px;
+                                border-color: row.is-special ? #6e5727 : #292219;
+
+                                VerticalLayout {
+                                    padding: 6px;
+                                    spacing: 2px;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+
+                                        Rectangle {
+                                            height: 17px;
+                                            border-radius: 3px;
+                                            background: row.is-special ? #3b2d12 : #262018;
+                                            border-width: 1px;
+                                            border-color: row.is-special ? #b8913b : #453a2a;
+
+                                            HorizontalLayout {
+                                                padding-left: 5px;
+                                                padding-right: 5px;
+                                                alignment: center;
+
+                                                Text {
+                                                    text: row.badge;
+                                                    color: row.is-special ? #f6df98 : #c7ba9f;
+                                                    font-size: 10px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        if row.tier-text != "": Text {
+                                            text: row.tier-text;
+                                            color: #8ce0ad;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+
+                                        if row.is-local: Text {
+                                            text: "LOCAL";
+                                            color: #7ab8f5;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+
+                                        Text {
+                                            text: row.text;
+                                            color: #ebe4d5;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if row.meta-text != "": Text {
+                                        text: row.meta-text;
+                                        color: #8f836e;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !root.has-parsed-item: Rectangle {
+                    vertical-stretch: 1;
+                }
             }
 
             // Footer controls

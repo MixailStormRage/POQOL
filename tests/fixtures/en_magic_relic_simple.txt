@@ -1,0 +1,10 @@
+Item Class: Relics
+Rarity: Magic
+Coffer Urn Relic of the Merchant
+--------
+Item Level: 80
+--------
+24% increased Honour Resistance
+Merchant has 2 additional Choices
+--------
+Place this item on the Relic Altar at the start of the Trial of the Sekhemas

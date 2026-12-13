@@ -7,7 +7,11 @@ pub mod regex;
 pub mod trade;
 
 pub use config::{AppConfig, HotkeyConfig, OverlayConfig};
-pub use item::{Item, ItemRarity, ModKind, StatMod};
+pub use item::{
+    ArmourStats, DamageRange, Item, ItemCategory, ItemFlags, ItemRarity, ItemRequirements,
+    ModGeneration, ModKind, ModScope, SocketInfo, StackSize, StatMod, StatValue, WaystoneStats,
+    WeaponStats,
+};
 pub use locale::Locale;
 pub use regex::{RegexMode, RegexPreset};
 pub use trade::PriceListing;

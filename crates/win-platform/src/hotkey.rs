@@ -9,13 +9,15 @@ use tracing::{info, warn};
 
 use crate::PlatformError;
 
-/// Logical actions bound to global hotkeys in Stage 1+.
+/// Logical actions bound to global hotkeys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HotkeyAction {
     /// Show or hide the overlay window.
     ToggleOverlay,
     /// Toggle click-through (`WS_EX_TRANSPARENT`) mode.
     ToggleClickThrough,
+    /// Capture and parse (price-check) the item currently hovered in Path of Exile 2.
+    PriceCheck,
 }
 
 /// Diagnostic status for a single configured hotkey binding.

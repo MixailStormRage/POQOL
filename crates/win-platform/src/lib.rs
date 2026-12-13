@@ -2,12 +2,15 @@
 //! - Win32 overlay window flags (`WS_EX_NOACTIVATE`, `WS_EX_TOPMOST`, `WS_EX_LAYERED`, `WS_EX_TRANSPARENT`)
 //! - Game window & process detection (`PathOfExile*`) + PID-based fail-open focus gate
 //! - Process elevation / administrator mismatch detection (UIPI)
+//! - Safe clipboard capture cycle (`Ctrl+Alt+C` with `Ctrl+C` fallback + restore)
 //! - Global hotkeys (`global-hotkey`)
 //! - System tray icon and menu (`tray-icon`)
 
+pub mod clipboard;
 pub mod elevation;
 pub mod game_window;
 pub mod hotkey;
+pub mod input;
 pub mod overlay;
 pub mod tray;
 
@@ -24,6 +27,8 @@ pub enum PlatformError {
     Win32(String),
     #[error("clipboard error: {0}")]
     Clipboard(String),
+    #[error("input emulation error: {0}")]
+    Input(String),
     #[error("hotkey error: {0}")]
     Hotkey(String),
     #[error("tray error: {0}")]

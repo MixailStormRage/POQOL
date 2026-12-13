@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod inspector;
 mod logging;
 
 use std::cell::RefCell;
@@ -11,12 +12,15 @@ use std::time::Duration;
 
 use anyhow::Context;
 use core_types::AppConfig;
+use inspector::InspectorView;
+use item_parser::parse_item;
 use raw_window_handle::HasWindowHandle;
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{CloseRequestResponse, ComponentHandle, Weak};
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 use win_platform::Hwnd;
+use win_platform::clipboard::{ClipboardCaptureConfig, capture_item_text, read_clipboard_text};
 use win_platform::elevation::{ElevationReport, inspect_elevation};
 use win_platform::game_window::{FocusGateReport, FocusGateState, evaluate_focus_gate};
 use win_platform::hotkey::{HotkeyAction, HotkeyRegistrationStatus, OverlayHotkeys};
@@ -47,6 +51,8 @@ enum AppCommand {
     HideOverlay,
     ToggleClickThrough,
     ToggleFollowFocus,
+    CaptureItem,
+    ParseClipboard,
     OpenConfigDir,
     RefreshDiagnostics,
     Quit,
@@ -88,6 +94,7 @@ struct OrchestratorState {
     suppressed_by_focus: bool,
     click_through: bool,
     last_focus_state: Option<FocusGateState>,
+    capturing: Arc<AtomicBool>,
 }
 
 fn configure_slint_backend() -> anyhow::Result<()> {
@@ -272,6 +279,36 @@ fn push_diagnostics_to_ui(
     });
 }
 
+fn push_inspector_error(weak_window: &Weak<AppWindow>, message: String) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            win.set_capture_has_error(true);
+            win.set_capture_status_text(message.into());
+            win.set_active_tab(1);
+        }
+    });
+}
+
+fn push_parsed_item_to_ui(
+    weak_window: &Weak<AppWindow>,
+    shared_handle: &Arc<SharedOverlayHandle>,
+    view: InspectorView,
+    ensure_visible: bool,
+    click_through: bool,
+) {
+    let weak = weak_window.clone();
+    let handle = Arc::clone(shared_handle);
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            view.apply_to(&win);
+            if ensure_visible {
+                set_window_visibility_on_ui(&win, &handle, true, click_through);
+            }
+        }
+    });
+}
+
 fn format_hotkey_status(
     statuses: &[HotkeyRegistrationStatus],
     action: HotkeyAction,
@@ -379,6 +416,117 @@ async fn run_orchestrator(
                         });
                         info!(follow_game_focus = enabled, "Updated auto-hide outside PoE 2 setting");
                     }
+                    AppCommand::CaptureItem => {
+                        if state.capturing.swap(true, Ordering::SeqCst) {
+                            continue;
+                        }
+                        let focus = evaluate_focus_gate();
+                        let in_game = focus.game_running && focus.state.allows_overlay();
+                        let capturing_flag = Arc::clone(&state.capturing);
+                        let weak = weak_window.clone();
+                        let handle = Arc::clone(&shared_handle);
+                        let click_through = state.click_through;
+
+                        state.user_visible = true;
+                        state.suppressed_by_focus = false;
+                        state.actually_visible = true;
+
+                        tokio::spawn(async move {
+                            let res = tokio::task::spawn_blocking(
+                                move || -> Result<(String, String), win_platform::PlatformError> {
+                                    if in_game {
+                                        let outcome =
+                                            capture_item_text(&ClipboardCaptureConfig::default())?;
+                                        let method = if outcome.used_advanced_copy {
+                                            "Ctrl+Alt+C"
+                                        } else {
+                                            "Ctrl+C fallback"
+                                        };
+                                        Ok((
+                                            outcome.text,
+                                            format!(
+                                                "Captured via {method} in {} ms",
+                                                outcome.elapsed_ms
+                                            ),
+                                        ))
+                                    } else {
+                                        let text = read_clipboard_text()?;
+                                        Ok((
+                                            text,
+                                            "Parsed directly from clipboard (PoE 2 not focused)"
+                                                .to_owned(),
+                                        ))
+                                    }
+                                },
+                            )
+                            .await;
+
+                            capturing_flag.store(false, Ordering::SeqCst);
+
+                            match res {
+                                Ok(Ok((raw, source_label))) => match parse_item(&raw) {
+                                    Ok(item) => {
+                                        info!(
+                                            base_type = %item.base_type,
+                                            rarity = ?item.rarity,
+                                            category = ?item.category,
+                                            mods = item.mods.len(),
+                                            advanced = item.has_advanced_mod_desc,
+                                            "Parsed PoE 2 item"
+                                        );
+                                        let status = format!(
+                                            "{source_label} • {} • {} mods",
+                                            item.locale.code().to_uppercase(),
+                                            item.mods.len()
+                                        );
+                                        let view = InspectorView::from_item(&item, status);
+                                        push_parsed_item_to_ui(&weak, &handle, view, true, click_through);
+                                    }
+                                    Err(err) => {
+                                        warn!(error = %err, "Failed to parse captured item text");
+                                        push_inspector_error(&weak, format!("Parse error: {err}"));
+                                    }
+                                },
+                                Ok(Err(err)) => {
+                                    warn!(error = %err, "Item clipboard capture failed");
+                                    push_inspector_error(&weak, format!("Capture failed: {err}"));
+                                }
+                                Err(err) => {
+                                    error!(error = %err, "Clipboard capture worker panicked");
+                                }
+                            }
+                        });
+                    }
+                    AppCommand::ParseClipboard => {
+                        let weak = weak_window.clone();
+                        let handle = Arc::clone(&shared_handle);
+                        let click_through = state.click_through;
+                        tokio::spawn(async move {
+                            let read = tokio::task::spawn_blocking(read_clipboard_text).await;
+                            match read {
+                                Ok(Ok(raw)) => match parse_item(&raw) {
+                                    Ok(item) => {
+                                        let status = format!(
+                                            "Parsed from clipboard • {} • {} mods",
+                                            item.locale.code().to_uppercase(),
+                                            item.mods.len()
+                                        );
+                                        let view = InspectorView::from_item(&item, status);
+                                        push_parsed_item_to_ui(&weak, &handle, view, false, click_through);
+                                    }
+                                    Err(err) => {
+                                        push_inspector_error(&weak, format!("Clipboard is not a PoE 2 item: {err}"));
+                                    }
+                                },
+                                Ok(Err(err)) => {
+                                    push_inspector_error(&weak, format!("Clipboard read error: {err}"));
+                                }
+                                Err(err) => {
+                                    error!(error = %err, "Clipboard read worker panicked");
+                                }
+                            }
+                        });
+                    }
                     AppCommand::OpenConfigDir => {
                         if let Err(err) = config::open_config_dir(&state.config_path) {
                             warn!(error = %err, "failed to open config directory");
@@ -482,6 +630,10 @@ fn main() -> anyhow::Result<()> {
             HotkeyAction::ToggleClickThrough,
             loaded.config.hotkeys.toggle_click_through.clone(),
         ),
+        (
+            HotkeyAction::PriceCheck,
+            loaded.config.hotkeys.price_check.clone(),
+        ),
     ];
 
     let hotkeys = match OverlayHotkeys::new(&hotkey_bindings) {
@@ -491,6 +643,7 @@ fn main() -> anyhow::Result<()> {
                 let cmd = match action {
                     HotkeyAction::ToggleOverlay => AppCommand::ToggleOverlay,
                     HotkeyAction::ToggleClickThrough => AppCommand::ToggleClickThrough,
+                    HotkeyAction::PriceCheck => AppCommand::CaptureItem,
                 };
                 let _ = tx.send(cmd);
             });
@@ -547,6 +700,11 @@ fn main() -> anyhow::Result<()> {
         HotkeyAction::ToggleClickThrough,
         &loaded.config.hotkeys.toggle_click_through,
     );
+    let (pricecheck_hk_text, pricecheck_hk_ok) = format_hotkey_status(
+        statuses,
+        HotkeyAction::PriceCheck,
+        &loaded.config.hotkeys.price_check,
+    );
 
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     window.set_click_through(loaded.config.overlay.click_through_on_start);
@@ -555,6 +713,15 @@ fn main() -> anyhow::Result<()> {
     window.set_toggle_hotkey_ok(toggle_hk_ok);
     window.set_clickthrough_hotkey_text(clickthrough_hk_text.into());
     window.set_clickthrough_hotkey_ok(clickthrough_hk_ok);
+    window.set_pricecheck_hotkey_text(pricecheck_hk_text.into());
+    window.set_pricecheck_hotkey_ok(pricecheck_hk_ok);
+    window.set_capture_status_text(
+        format!(
+            "Hover an item in PoE 2 and press {}, or click Parse Clipboard.",
+            loaded.config.hotkeys.price_check
+        )
+        .into(),
+    );
     window.set_config_path_text(loaded.path.display().to_string().into());
     window.set_config_warning_text(loaded.warning.clone().unwrap_or_default().into());
 
@@ -597,6 +764,12 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let tx = cmd_tx.clone();
+        window.on_parse_clipboard_requested(move || {
+            let _ = tx.send(AppCommand::ParseClipboard);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
         window.on_hide_requested(move || {
             let _ = tx.send(AppCommand::HideOverlay);
         });
@@ -632,7 +805,7 @@ fn main() -> anyhow::Result<()> {
         .context("failed to schedule winit HWND initialization")?;
     }
 
-    // Spawn background tokio runtime for focus gate polling, diagnostics, and command orchestration.
+    // Spawn background tokio runtime for focus gate polling, clipboard capture, and orchestration.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("poqol-worker")
@@ -650,6 +823,7 @@ fn main() -> anyhow::Result<()> {
         suppressed_by_focus: false,
         click_through: initial_click_through,
         last_focus_state: None,
+        capturing: Arc::new(AtomicBool::new(false)),
     };
 
     let orchestrator_handle = runtime.spawn(run_orchestrator(
