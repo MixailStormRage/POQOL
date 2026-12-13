@@ -101,7 +101,7 @@ impl OverlayTray {
         ])
         .map_err(|err| PlatformError::Tray(format!("failed to build tray menu: {err}")))?;
 
-        let icon = build_default_icon()?;
+        let icon = load_embedded_icon().or_else(|_| build_default_icon())?;
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip(&options.tooltip)
@@ -171,6 +171,19 @@ impl OverlayTray {
                 icon_cb(TrayAction::ToggleOverlay);
             }
         }));
+    }
+}
+
+/// Attempts to load the main executable's embedded Windows icon resource (ID `1`).
+fn load_embedded_icon() -> Result<Icon, PlatformError> {
+    #[cfg(windows)]
+    {
+        Icon::from_resource(1, Some((32, 32)))
+            .map_err(|err| PlatformError::Tray(format!("failed to load embedded exe icon: {err}")))
+    }
+    #[cfg(not(windows))]
+    {
+        Err(PlatformError::UnsupportedPlatform)
     }
 }
 
