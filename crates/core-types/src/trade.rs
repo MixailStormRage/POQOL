@@ -57,6 +57,44 @@ pub enum ListingStatus {
     InstantBuyout,
 }
 
+/// Displayable property line extracted from a Trade2 fetched item payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedItemProperty {
+    pub name: String,
+    pub value: String,
+    pub augmented: bool,
+}
+
+/// Full item tooltip metadata returned inside `/api/trade2/fetch` responses.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListedItemDetails {
+    pub name: String,
+    pub type_line: String,
+    pub base_type: String,
+    pub frame_type: u8,
+    pub identified: bool,
+    pub corrupted: bool,
+    pub fractured: bool,
+    pub desecrated: bool,
+    pub sockets_count: u32,
+    pub properties: Vec<ListedItemProperty>,
+    pub requirements: Vec<String>,
+    pub enchant_mods: Vec<String>,
+    pub rune_mods: Vec<String>,
+    pub implicit_mods: Vec<String>,
+    pub fractured_mods: Vec<String>,
+    pub explicit_mods: Vec<String>,
+    pub desecrated_mods: Vec<String>,
+    pub crafted_mods: Vec<String>,
+    pub dps: Option<f64>,
+    pub pdps: Option<f64>,
+    pub edps: Option<f64>,
+    pub armour: Option<u32>,
+    pub evasion: Option<u32>,
+    pub energy_shield: Option<u32>,
+    pub note: Option<String>,
+}
+
 /// Single listing returned by the PoE 2 Trade API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PriceListing {
@@ -75,6 +113,8 @@ pub struct PriceListing {
     pub corrupted: bool,
     pub stack_size: Option<u32>,
     pub listed_count: u32,
+    #[serde(default)]
+    pub details: Option<ListedItemDetails>,
 }
 
 /// Instant economy valuation loaded from `poe.ninja/poe2`.
@@ -178,6 +218,10 @@ pub struct TradeSearchOutcome {
     pub listings: Vec<PriceListing>,
     pub trade_url: String,
     pub median_summary: Option<String>,
+    #[serde(default)]
+    pub all_result_ids: Vec<String>,
+    #[serde(default)]
+    pub fetched_count: usize,
 }
 
 #[cfg(test)]

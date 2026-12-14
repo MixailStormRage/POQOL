@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use core_types::{AppConfig, Locale, SearchProfile, TradeSearchOutcome, UiTheme};
+use core_types::{AppConfig, Locale, PriceListing, SearchProfile, TradeSearchOutcome, UiTheme};
 use item_parser::parse_item;
 use log_watcher::{LogEvent, LogWatcherHandle, detect_client_log_path, spawn_watcher};
 use price_check::PriceCheckSession;
@@ -29,6 +29,7 @@ use tracing::{error, info, warn};
 use trade_client::TradeClient;
 use trade_client::data_cache::TradeDictionaries;
 use trade_client::query_builder::build_browser_trade_url;
+use trade_client::rate_limiter::RateLimitStatus;
 use win_platform::Hwnd;
 use win_platform::clipboard::{
     ClipboardCaptureConfig, capture_item_text, paste_search_text_to_game, read_clipboard_text,
@@ -53,8 +54,8 @@ mod ui {
 }
 
 pub use ui::{
-    AppWindow, CraftModRow, CraftTagChip, PriceModFilterRow, RegexModRow, RegexPresetItem,
-    TradeListingRow, TradeWhisperRow,
+    AppWindow, CraftModRow, CraftTagChip, ListedItemModLine, PriceModFilterRow, RegexModRow,
+    RegexPresetItem, TradeListingRow, TradeWhisperRow,
 };
 
 thread_local! {
@@ -84,6 +85,14 @@ enum AppCommand {
     EditModMax(i32, String),
     SearchTrade,
     OpenTradeBrowser,
+    InspectListing(i32),
+    CloseListingPreview,
+    LoadMoreListings,
+    LoadMoreFinished {
+        generation: u64,
+        fetched_delta: usize,
+        result: Result<Vec<PriceListing>, String>,
+    },
     DictionariesLoaded {
         locale: Locale,
         summary: String,
@@ -151,6 +160,7 @@ enum AppCommand {
     SettingsToggleClickThroughStart,
     SettingsToggleShowStartup,
     SettingsToggleAutoUpdate,
+    SettingsToggleAutoSearch,
     SettingsClientLogEdited(String),
     SettingsAutoDetectLog,
     SettingsHkToggleEdited(String),
@@ -208,6 +218,7 @@ struct OrchestratorState {
     trade_data_status: String,
     ninja_status: String,
     session: Option<PriceCheckSession>,
+    active_search_task: Option<tokio::task::JoinHandle<()>>,
     regex_tab: regex_tab::RegexTabState,
     mods_tab: mods_tab::ModsTabState,
     trade_assistant: trade_assistant::TradeAssistantState,
@@ -600,15 +611,37 @@ fn push_session_to_ui(
     });
 }
 
+fn push_rate_limit_to_ui(weak_window: &Weak<AppWindow>, status: RateLimitStatus) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            win.set_trade_in_cooldown(status.cooldown_secs > 0);
+            win.set_trade_quota_text(status.summary.into());
+        }
+    });
+}
+
 fn trigger_trade_search(
     session: &mut PriceCheckSession,
+    active_search_task: &mut Option<tokio::task::JoinHandle<()>>,
     trade_client: &Arc<TradeClient>,
     cmd_tx: &mpsc::UnboundedSender<AppCommand>,
+    is_auto_search: bool,
 ) {
+    if let Some(prev) = active_search_task.take() {
+        prev.abort();
+    }
+
     session.search_generation = session.search_generation.wrapping_add(1);
+    session.inspected_listing_idx = None;
+    session.loading_more = false;
     session.trade_loading = true;
     session.trade_error = None;
-    session.trade_status = "Searching Trade2 API...".to_owned();
+    session.trade_status = if is_auto_search {
+        "Waiting briefly before Trade2 search...".to_owned()
+    } else {
+        "Searching Trade2 API...".to_owned()
+    };
 
     let generation = session.search_generation;
     let client = Arc::clone(trade_client);
@@ -617,13 +650,16 @@ fn trigger_trade_search(
     let query_json = session.last_query_json.clone();
     let tx = cmd_tx.clone();
 
-    tokio::spawn(async move {
+    *active_search_task = Some(tokio::spawn(async move {
+        if is_auto_search {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
         let result = client
-            .search_and_fetch(locale, &league, &query_json, 20)
+            .search_and_fetch_with_options(locale, &league, &query_json, 10, !is_auto_search)
             .await
             .map_err(|err| err.to_string());
         let _ = tx.send(AppCommand::TradeSearchFinished { generation, result });
-    });
+    }));
 }
 
 fn spawn_dictionary_load(
@@ -965,8 +1001,20 @@ async fn run_orchestrator(
                             &dicts,
                             &ninja,
                         );
-                        if session.should_auto_search_trade() {
-                            trigger_trade_search(&mut session, &state.trade_client, &cmd_tx);
+                        if state.config.auto_search_trade {
+                            if session.should_auto_search_trade() {
+                                trigger_trade_search(
+                                    &mut session,
+                                    &mut state.active_search_task,
+                                    &state.trade_client,
+                                    &cmd_tx,
+                                    true,
+                                );
+                            }
+                        } else if session.should_auto_search_trade() {
+                            session.trade_status =
+                                "Auto-search disabled in Settings. Adjust filters and click Search Trade."
+                                    .to_owned();
                         }
                         push_session_to_ui(
                             &weak_window,
@@ -1127,7 +1175,13 @@ async fn run_orchestrator(
                     AppCommand::SearchTrade => {
                         if let Some(ref mut session) = state.session {
                             let dicts = state.trade_client.dictionaries_cached(session.item.locale);
-                            trigger_trade_search(session, &state.trade_client, &cmd_tx);
+                            trigger_trade_search(
+                                session,
+                                &mut state.active_search_task,
+                                &state.trade_client,
+                                &cmd_tx,
+                                false,
+                            );
                             push_session_to_ui(
                                 &weak_window,
                                 &shared_handle,
@@ -1137,6 +1191,114 @@ async fn run_orchestrator(
                                 state.click_through,
                                 false,
                                 false,
+                            );
+                        }
+                    }
+                    AppCommand::InspectListing(idx) => {
+                        if let Some(ref mut session) = state.session
+                            && let Ok(index) = usize::try_from(idx)
+                            && session.select_listing(index)
+                        {
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::CloseListingPreview => {
+                        if let Some(ref mut session) = state.session
+                            && session.close_listing_preview()
+                        {
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::LoadMoreListings => {
+                        if let Some(ref mut session) = state.session
+                            && !session.trade_loading
+                            && !session.loading_more
+                            && let Some((query_id, ids)) = session.next_fetch_batch()
+                        {
+                            let generation = session.search_generation;
+                            let fetched_delta = ids.len();
+                            session.loading_more = true;
+                            session.trade_error = None;
+                            let client = Arc::clone(&state.trade_client);
+                            let locale = session.item.locale;
+                            let dicts = client.dictionaries_cached(locale);
+                            let tx = cmd_tx.clone();
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                            tokio::spawn(async move {
+                                let result = client
+                                    .fetch_more_listings(locale, &query_id, &ids)
+                                    .await
+                                    .map_err(|err| err.to_string());
+                                let _ = tx.send(AppCommand::LoadMoreFinished {
+                                    generation,
+                                    fetched_delta,
+                                    result,
+                                });
+                            });
+                        }
+                    }
+                    AppCommand::LoadMoreFinished {
+                        generation,
+                        fetched_delta,
+                        result,
+                    } => {
+                        if let Some(ref mut session) = state.session
+                            && session.search_generation == generation
+                        {
+                            match result {
+                                Ok(more) => {
+                                    session.trade_error = None;
+                                    session.append_more_listings(more, fetched_delta);
+                                }
+                                Err(err_msg) => {
+                                    session.loading_more = false;
+                                    session.trade_loading = false;
+                                    session.trade_error = Some(err_msg);
+                                }
+                            }
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                            push_rate_limit_to_ui(
+                                &weak_window,
+                                state.trade_client.rate_limiter().status_summary(),
                             );
                         }
                     }
@@ -1235,7 +1397,9 @@ async fn run_orchestrator(
                         if let Some(ref mut session) = state.session
                             && session.search_generation == generation
                         {
+                            state.active_search_task = None;
                             session.trade_loading = false;
+                            session.inspected_listing_idx = None;
                             match result {
                                 Ok(outcome) => {
                                     session.trade_error = None;
@@ -1261,6 +1425,10 @@ async fn run_orchestrator(
                                 state.click_through,
                                 false,
                                 false,
+                            );
+                            push_rate_limit_to_ui(
+                                &weak_window,
+                                state.trade_client.rate_limiter().status_summary(),
                             );
                         }
                     }
@@ -1584,6 +1752,11 @@ async fn run_orchestrator(
                             !state.settings_tab.check_updates_on_startup;
                         push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
                     }
+                    AppCommand::SettingsToggleAutoSearch => {
+                        state.settings_tab.auto_search_trade =
+                            !state.settings_tab.auto_search_trade;
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
                     AppCommand::SettingsClientLogEdited(path) => {
                         state.settings_tab.client_log_path = path;
                         state.settings_tab.status_text.clear();
@@ -1798,6 +1971,9 @@ async fn run_orchestrator(
                         }
                     }
                     AppCommand::Quit => {
+                        if let Some(task) = state.active_search_task.take() {
+                            task.abort();
+                        }
                         state.log_watcher = None;
                         info!("Quit requested; shutting down PoQoL");
                         let _ = slint::invoke_from_event_loop(|| {
@@ -1852,6 +2028,12 @@ async fn run_orchestrator(
 
                 state.last_focus_state = Some(focus.state);
                 push_diagnostics_to_ui(&weak_window, focus, elevation, hwnd, flags);
+                if state.actually_visible {
+                    push_rate_limit_to_ui(
+                        &weak_window,
+                        state.trade_client.rate_limiter().status_summary(),
+                    );
+                }
             }
         }
     }
@@ -2032,6 +2214,24 @@ fn main() -> anyhow::Result<()> {
         let tx = cmd_tx.clone();
         window.on_open_trade_browser_requested(move || {
             let _ = tx.send(AppCommand::OpenTradeBrowser);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_inspect_listing_requested(move |idx| {
+            let _ = tx.send(AppCommand::InspectListing(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_close_listing_preview_requested(move || {
+            let _ = tx.send(AppCommand::CloseListingPreview);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_load_more_listings_requested(move || {
+            let _ = tx.send(AppCommand::LoadMoreListings);
         });
     }
     {
@@ -2294,6 +2494,12 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let tx = cmd_tx.clone();
+        window.on_settings_toggle_auto_search_requested(move || {
+            let _ = tx.send(AppCommand::SettingsToggleAutoSearch);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
         window.on_settings_client_log_edited(move |txt| {
             let _ = tx.send(AppCommand::SettingsClientLogEdited(txt.to_string()));
         });
@@ -2405,6 +2611,9 @@ fn main() -> anyhow::Result<()> {
     let trade_client = Arc::new(
         TradeClient::new(cache_dir, user_agent.clone()).context("failed to build TradeClient")?,
     );
+    let initial_rl = trade_client.rate_limiter().status_summary();
+    window.set_trade_in_cooldown(initial_rl.cooldown_secs > 0);
+    window.set_trade_quota_text(initial_rl.summary.into());
     let active_league = Arc::new(std::sync::RwLock::new(loaded.config.league.clone()));
 
     let app_dir = config::app_data_dir();
@@ -2441,6 +2650,7 @@ fn main() -> anyhow::Result<()> {
         trade_data_status: "Trade2 dictionaries: loading...".to_owned(),
         ninja_status: "poe.ninja/poe2: syncing...".to_owned(),
         session: None,
+        active_search_task: None,
         regex_tab,
         mods_tab,
         trade_assistant,

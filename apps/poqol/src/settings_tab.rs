@@ -18,6 +18,7 @@ pub struct SettingsUiSnapshot {
     click_through_on_start: bool,
     show_on_startup: bool,
     check_updates_on_startup: bool,
+    auto_search_trade: bool,
     current_version: String,
     update_status: String,
     update_has_download: bool,
@@ -45,6 +46,7 @@ impl SettingsUiSnapshot {
         win.set_settings_clickthrough_start(self.click_through_on_start);
         win.set_settings_show_startup(self.show_on_startup);
         win.set_settings_auto_update(self.check_updates_on_startup);
+        win.set_settings_auto_search(self.auto_search_trade);
         win.set_settings_version_text(self.current_version.into());
         win.set_settings_update_status_text(self.update_status.into());
         win.set_settings_update_has_download(self.update_has_download);
@@ -77,6 +79,7 @@ pub struct SettingsTabState {
     pub click_through_on_start: bool,
     pub show_on_startup: bool,
     pub check_updates_on_startup: bool,
+    pub auto_search_trade: bool,
     pub update_status: String,
     pub update_busy: bool,
     pub download_url: Option<String>,
@@ -109,6 +112,7 @@ impl SettingsTabState {
             click_through_on_start: cfg.overlay.click_through_on_start,
             show_on_startup: cfg.overlay.show_on_startup,
             check_updates_on_startup: cfg.check_updates_on_startup,
+            auto_search_trade: cfg.auto_search_trade,
             update_status: format!("Version: {CURRENT_RELEASE_TAG}"),
             update_busy: false,
             download_url: None,
@@ -126,6 +130,7 @@ impl SettingsTabState {
         self.click_through_on_start = cfg.overlay.click_through_on_start;
         self.show_on_startup = cfg.overlay.show_on_startup;
         self.check_updates_on_startup = cfg.check_updates_on_startup;
+        self.auto_search_trade = cfg.auto_search_trade;
         if let Some(ref p) = cfg.client_log_path {
             self.client_log_path = p.display().to_string();
         }
@@ -170,6 +175,7 @@ impl SettingsTabState {
         next.locale = self.locale;
         next.theme = self.theme;
         next.check_updates_on_startup = self.check_updates_on_startup;
+        next.auto_search_trade = self.auto_search_trade;
         next.client_log_path = client_log_path;
         next.overlay.follow_game_focus = self.follow_game_focus;
         next.overlay.click_through_on_start = self.click_through_on_start;
@@ -193,6 +199,7 @@ impl SettingsTabState {
             click_through_on_start: self.click_through_on_start,
             show_on_startup: self.show_on_startup,
             check_updates_on_startup: self.check_updates_on_startup,
+            auto_search_trade: self.auto_search_trade,
             current_version: CURRENT_RELEASE_TAG.to_owned(),
             update_status: self.update_status.clone(),
             update_has_download: self.download_url.is_some() && self.download_asset_name.is_some(),

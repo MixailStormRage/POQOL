@@ -12,10 +12,12 @@ pub mod stat_matcher;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use core_types::{ListingStatus, Locale, PriceListing, TradeSearchOutcome};
+use core_types::{
+    ListedItemDetails, ListedItemProperty, ListingStatus, Locale, PriceListing, TradeSearchOutcome,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use tracing::{debug, info};
@@ -28,6 +30,8 @@ use crate::rate_limiter::{AdaptiveRateLimiter, RateLimitBucket, parse_retry_afte
 
 pub use error::TradeError;
 
+const QUERY_CACHE_TTL: Duration = Duration::from_secs(45);
+
 /// Client facade for querying PoE 2 Trade API and `poe.ninja/poe2`.
 #[derive(Debug, Clone)]
 pub struct TradeClient {
@@ -36,6 +40,7 @@ pub struct TradeClient {
     rate_limiter: Arc<AdaptiveRateLimiter>,
     dictionaries: Arc<RwLock<HashMap<Locale, Arc<TradeDictionaries>>>>,
     ninja: Arc<RwLock<NinjaSnapshot>>,
+    query_cache: Arc<RwLock<HashMap<String, (Instant, TradeSearchOutcome)>>>,
 }
 
 impl TradeClient {
@@ -50,12 +55,17 @@ impl TradeClient {
             .timeout(Duration::from_secs(15))
             .build()?;
 
+        let rate_limiter = Arc::new(AdaptiveRateLimiter::with_persistence(
+            cache_dir.join("rate_limit_state.json"),
+        ));
+
         Ok(Self {
             cache_dir,
             http,
-            rate_limiter: Arc::new(AdaptiveRateLimiter::default()),
+            rate_limiter,
             dictionaries: Arc::new(RwLock::new(HashMap::new())),
             ninja: Arc::new(RwLock::new(NinjaSnapshot::default())),
+            query_cache: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -124,7 +134,8 @@ impl TradeClient {
         self.ninja.read().map(|g| g.clone()).unwrap_or_default()
     }
 
-    /// Executes a PoE 2 Trade API `search` + `fetch` pipeline and returns grouped listings.
+    /// Executes a PoE 2 Trade API `search` + `fetch` pipeline and returns grouped listings,
+    /// hitting a short-lived 45s in-memory query cache for identical repeated searches.
     pub async fn search_and_fetch(
         &self,
         locale: Locale,
@@ -132,9 +143,33 @@ impl TradeClient {
         query_json: &Value,
         max_listings: usize,
     ) -> Result<TradeSearchOutcome, TradeError> {
-        let max_fetch = max_listings.clamp(1, 20);
-        let fetch_chunks = max_fetch.div_ceil(10);
+        self.search_and_fetch_with_options(locale, league, query_json, max_listings, false)
+            .await
+    }
 
+    /// Executes a PoE 2 Trade API `search` + `fetch` pipeline with explicit cache control.
+    pub async fn search_and_fetch_with_options(
+        &self,
+        locale: Locale,
+        league: &str,
+        query_json: &Value,
+        max_listings: usize,
+        bypass_cache: bool,
+    ) -> Result<TradeSearchOutcome, TradeError> {
+        let max_fetch = max_listings.clamp(1, 20);
+        let cache_key = format!("{}|{}|{}", locale.code(), league, query_json);
+
+        if !bypass_cache
+            && let Ok(guard) = self.query_cache.read()
+            && let Some((ts, cached)) = guard.get(&cache_key)
+            && ts.elapsed() < QUERY_CACHE_TTL
+            && cached.fetched_count >= max_fetch.min(cached.all_result_ids.len())
+        {
+            debug!(%league, query_id = %cached.query_id, "Serving Trade2 search from 45s cache");
+            return Ok(cached.clone());
+        }
+
+        let fetch_chunks = max_fetch.div_ceil(10);
         self.rate_limiter.prevent_queue_creation(&[
             (RateLimitBucket::Search, 1),
             (RateLimitBucket::Fetch, fetch_chunks),
@@ -187,63 +222,25 @@ impl TradeClient {
         })?;
 
         let trade_url = build_browser_trade_url(locale, league, Some(&search.id), query_json);
-        let ids: Vec<&str> = search
-            .result
+        let all_result_ids: Vec<String> = search.result.iter().take(40).cloned().collect();
+        let initial_ids: Vec<&str> = all_result_ids
             .iter()
             .take(max_fetch)
             .map(String::as_str)
             .collect();
+        let fetched_count = initial_ids.len();
 
         let mut raw_listings = Vec::new();
         let snapshot = self.ninja_snapshot();
         let now = Utc::now();
 
-        for chunk in ids.chunks(10) {
+        for chunk in initial_ids.chunks(10) {
             if chunk.is_empty() {
                 continue;
             }
-            self.rate_limiter.acquire(RateLimitBucket::Fetch).await?;
-
-            let joined_ids = chunk.join(",");
-            let encoded_query =
-                url::form_urlencoded::byte_serialize(search.id.as_bytes()).collect::<String>();
-            let fetch_url =
-                format!("{host}/api/trade2/fetch/{joined_ids}?query={encoded_query}&realm=poe2");
-
-            let fetch_resp = self
-                .http
-                .get(&fetch_url)
-                .header(reqwest::header::ACCEPT, "application/json")
-                .send()
+            let mut chunk_listings = self
+                .fetch_chunk(host, &search.id, chunk, &snapshot, now)
                 .await?;
-
-            let fetch_status = fetch_resp.status();
-            let fetch_headers = fetch_resp.headers().clone();
-            self.rate_limiter
-                .update_from_headers(RateLimitBucket::Fetch, &fetch_headers);
-
-            if fetch_status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                self.rate_limiter
-                    .record_429(RateLimitBucket::Fetch, &fetch_headers);
-                return Err(TradeError::RateLimited {
-                    retry_after_secs: parse_retry_after(&fetch_headers).unwrap_or(10),
-                });
-            }
-            if fetch_status == reqwest::StatusCode::FORBIDDEN {
-                return Err(TradeError::CloudflareOrForbidden);
-            }
-
-            let fetch_body = fetch_resp.text().await?;
-            if let Some(err) = parse_api_error(&fetch_body) {
-                return Err(err);
-            }
-            if !fetch_status.is_success() {
-                return Err(TradeError::InvalidResponse(format!(
-                    "Trade fetch returned HTTP {fetch_status}"
-                )));
-            }
-
-            let mut chunk_listings = parse_fetch_listings(&fetch_body, &snapshot, now)?;
             raw_listings.append(&mut chunk_listings);
         }
 
@@ -253,17 +250,103 @@ impl TradeClient {
         info!(
             query_id = %search.id,
             total = search.total,
+            fetched = fetched_count,
             returned = listings.len(),
             "Completed PoE 2 Trade API search"
         );
 
-        Ok(TradeSearchOutcome {
+        let outcome = TradeSearchOutcome {
             query_id: search.id,
             total: search.total,
             listings,
             trade_url,
             median_summary,
-        })
+            all_result_ids,
+            fetched_count,
+        };
+
+        if let Ok(mut guard) = self.query_cache.write() {
+            guard.retain(|_, (ts, _)| ts.elapsed() < QUERY_CACHE_TTL);
+            if guard.len() >= 16 {
+                guard.clear();
+            }
+            guard.insert(cache_key, (Instant::now(), outcome.clone()));
+        }
+
+        Ok(outcome)
+    }
+
+    /// Fetches the next batch (up to 10) of listing IDs for an already executed `query_id`
+    /// without re-consuming the `Search` rate-limit bucket.
+    pub async fn fetch_more_listings(
+        &self,
+        locale: Locale,
+        query_id: &str,
+        ids: &[String],
+    ) -> Result<Vec<PriceListing>, TradeError> {
+        let chunk: Vec<&str> = ids.iter().take(10).map(String::as_str).collect();
+        if chunk.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        self.rate_limiter
+            .prevent_queue_creation(&[(RateLimitBucket::Fetch, 1)])?;
+        let host = trade_host(locale);
+        let snapshot = self.ninja_snapshot();
+        self.fetch_chunk(host, query_id, &chunk, &snapshot, Utc::now())
+            .await
+    }
+
+    async fn fetch_chunk(
+        &self,
+        host: &str,
+        query_id: &str,
+        chunk: &[&str],
+        snapshot: &NinjaSnapshot,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<PriceListing>, TradeError> {
+        self.rate_limiter.acquire(RateLimitBucket::Fetch).await?;
+
+        let joined_ids = chunk.join(",");
+        let encoded_query =
+            url::form_urlencoded::byte_serialize(query_id.as_bytes()).collect::<String>();
+        let fetch_url =
+            format!("{host}/api/trade2/fetch/{joined_ids}?query={encoded_query}&realm=poe2");
+
+        let fetch_resp = self
+            .http
+            .get(&fetch_url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await?;
+
+        let fetch_status = fetch_resp.status();
+        let fetch_headers = fetch_resp.headers().clone();
+        self.rate_limiter
+            .update_from_headers(RateLimitBucket::Fetch, &fetch_headers);
+
+        if fetch_status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            self.rate_limiter
+                .record_429(RateLimitBucket::Fetch, &fetch_headers);
+            return Err(TradeError::RateLimited {
+                retry_after_secs: parse_retry_after(&fetch_headers).unwrap_or(10),
+            });
+        }
+        if fetch_status == reqwest::StatusCode::FORBIDDEN {
+            return Err(TradeError::CloudflareOrForbidden);
+        }
+
+        let fetch_body = fetch_resp.text().await?;
+        if let Some(err) = parse_api_error(&fetch_body) {
+            return Err(err);
+        }
+        if !fetch_status.is_success() {
+            return Err(TradeError::InvalidResponse(format!(
+                "Trade fetch returned HTTP {fetch_status}"
+            )));
+        }
+
+        parse_fetch_listings(&fetch_body, snapshot, now)
     }
 }
 
@@ -311,16 +394,56 @@ struct RawFetchEntry {
     listing: RawFetchListing,
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 struct RawFetchItem {
+    #[serde(default)]
+    name: String,
+    #[serde(rename = "typeLine", default)]
+    type_line: String,
+    #[serde(rename = "baseType", default)]
+    base_type: String,
+    #[serde(rename = "frameType", default)]
+    frame_type: u8,
+    #[serde(default = "default_true")]
+    identified: bool,
     #[serde(default)]
     ilvl: Option<u32>,
     #[serde(default)]
     corrupted: bool,
+    #[serde(default)]
+    fractured: bool,
+    #[serde(default)]
+    desecrated: bool,
     #[serde(rename = "stackSize", default)]
     stack_size: Option<u32>,
     #[serde(default)]
+    sockets: Vec<Value>,
+    #[serde(default)]
     properties: Vec<RawFetchProperty>,
+    #[serde(default)]
+    requirements: Vec<RawFetchProperty>,
+    #[serde(rename = "enchantMods", default)]
+    enchant_mods: Vec<String>,
+    #[serde(rename = "runeMods", default)]
+    rune_mods: Vec<String>,
+    #[serde(rename = "implicitMods", default)]
+    implicit_mods: Vec<String>,
+    #[serde(rename = "fracturedMods", default)]
+    fractured_mods: Vec<String>,
+    #[serde(rename = "explicitMods", default)]
+    explicit_mods: Vec<String>,
+    #[serde(rename = "desecratedMods", default)]
+    desecrated_mods: Vec<String>,
+    #[serde(rename = "craftedMods", default)]
+    crafted_mods: Vec<String>,
+    #[serde(default)]
+    extended: Option<RawFetchExtended>,
+    #[serde(default)]
+    note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -331,6 +454,24 @@ struct RawFetchProperty {
     name: String,
     #[serde(default)]
     values: Vec<Vec<Value>>,
+    #[serde(rename = "displayMode", default)]
+    display_mode: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawFetchExtended {
+    #[serde(default)]
+    dps: Option<f64>,
+    #[serde(default)]
+    pdps: Option<f64>,
+    #[serde(default)]
+    edps: Option<f64>,
+    #[serde(default)]
+    ar: Option<f64>,
+    #[serde(default)]
+    ev: Option<f64>,
+    #[serde(default)]
+    es: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,6 +550,7 @@ pub fn parse_fetch_listings(
             .ilvl
             .or_else(|| extract_ilvl_from_properties(&entry.item.properties));
         let relative_time = format_relative_time(&entry.listing.indexed, now);
+        let details = build_listed_item_details(&entry.item);
 
         out.push(PriceListing {
             id: entry.id,
@@ -426,11 +568,192 @@ pub fn parse_fetch_listings(
             corrupted: entry.item.corrupted,
             stack_size: entry.item.stack_size,
             listed_count: 1,
+            details: Some(details),
         });
     }
 
     debug!(count = out.len(), "Parsed Trade2 fetch listings");
     Ok(out)
+}
+
+fn clean_trade_markup(raw: &str) -> String {
+    let mut s = raw.trim().to_owned();
+    while s.starts_with("<<")
+        && let Some(end) = s.find(">>")
+    {
+        s = s[end + 2..].trim_start().to_owned();
+    }
+
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find(']') {
+            let inner = &after_open[..close];
+            if let Some((_, display)) = inner.split_once('|') {
+                out.push_str(display);
+            } else {
+                out.push_str(inner);
+            }
+            rest = &after_open[close + 1..];
+        } else {
+            out.push('[');
+            rest = after_open;
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.replace('\r', "").replace('\n', " ")
+}
+
+fn clean_mod_list(raw: &[String]) -> Vec<String> {
+    raw.iter()
+        .map(|s| clean_trade_markup(s))
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn format_fetch_property(prop: &RawFetchProperty) -> Option<ListedItemProperty> {
+    let mut name = clean_trade_markup(&prop.name);
+    let mut rendered_vals = Vec::with_capacity(prop.values.len());
+    let mut any_aug = false;
+
+    for pair in &prop.values {
+        let Some(first) = pair.first() else {
+            continue;
+        };
+        let text = match first {
+            Value::String(s) => clean_trade_markup(s),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        if !text.is_empty() {
+            rendered_vals.push(text);
+        }
+        if pair.get(1).and_then(Value::as_u64).unwrap_or(0) != 0 {
+            any_aug = true;
+        }
+    }
+
+    if prop.display_mode == Some(3) && name.contains("{0}") {
+        for (idx, val) in rendered_vals.iter().enumerate() {
+            name = name.replace(&format!("{{{idx}}}"), val);
+        }
+        return (!name.is_empty()).then_some(ListedItemProperty {
+            name,
+            value: String::new(),
+            augmented: any_aug,
+        });
+    }
+
+    let value = rendered_vals.join(", ");
+    if name.is_empty() && value.is_empty() {
+        return None;
+    }
+
+    Some(ListedItemProperty {
+        name,
+        value,
+        augmented: any_aug,
+    })
+}
+
+fn build_listed_item_details(item: &RawFetchItem) -> ListedItemDetails {
+    let properties = item
+        .properties
+        .iter()
+        .filter_map(format_fetch_property)
+        .collect();
+
+    let requirements = item
+        .requirements
+        .iter()
+        .filter_map(|req| {
+            let p = format_fetch_property(req)?;
+            if p.value.is_empty() {
+                Some(p.name)
+            } else if p.name.is_empty() {
+                Some(p.value)
+            } else {
+                Some(format!("{} {}", p.name, p.value))
+            }
+        })
+        .collect();
+
+    let round_u32 = |v: Option<f64>| -> Option<u32> {
+        v.filter(|x| x.is_finite() && *x > 0.0)
+            .map(|x| x.round() as u32)
+    };
+
+    let (dps, pdps, edps, armour, evasion, energy_shield) = match item.extended {
+        Some(ref ext) => (
+            ext.dps.filter(|v| v.is_finite() && *v > 0.0),
+            ext.pdps.filter(|v| v.is_finite() && *v > 0.0),
+            ext.edps.filter(|v| v.is_finite() && *v > 0.0),
+            round_u32(ext.ar),
+            round_u32(ext.ev),
+            round_u32(ext.es),
+        ),
+        None => (None, None, None, None, None, None),
+    };
+
+    let fractured_mods = clean_mod_list(&item.fractured_mods);
+    let desecrated_mods = clean_mod_list(&item.desecrated_mods);
+
+    ListedItemDetails {
+        name: clean_trade_markup(&item.name),
+        type_line: clean_trade_markup(&item.type_line),
+        base_type: clean_trade_markup(&item.base_type),
+        frame_type: item.frame_type,
+        identified: item.identified,
+        corrupted: item.corrupted,
+        fractured: item.fractured || !fractured_mods.is_empty(),
+        desecrated: item.desecrated || !desecrated_mods.is_empty(),
+        sockets_count: item.sockets.len() as u32,
+        properties,
+        requirements,
+        enchant_mods: clean_mod_list(&item.enchant_mods),
+        rune_mods: clean_mod_list(&item.rune_mods),
+        implicit_mods: clean_mod_list(&item.implicit_mods),
+        fractured_mods,
+        explicit_mods: clean_mod_list(&item.explicit_mods),
+        desecrated_mods,
+        crafted_mods: clean_mod_list(&item.crafted_mods),
+        dps,
+        pdps,
+        edps,
+        armour,
+        evasion,
+        energy_shield,
+        note: item
+            .note
+            .as_deref()
+            .map(clean_trade_markup)
+            .filter(|s| !s.is_empty()),
+    }
+}
+
+fn items_have_same_gear_signature(a: &PriceListing, b: &PriceListing) -> bool {
+    if a.stack_size.is_some() || b.stack_size.is_some() {
+        return true;
+    }
+    if a.item_level != b.item_level || a.corrupted != b.corrupted {
+        return false;
+    }
+    match (&a.details, &b.details) {
+        (Some(da), Some(db)) => {
+            da.name == db.name
+                && da.type_line == db.type_line
+                && da.explicit_mods == db.explicit_mods
+                && da.implicit_mods == db.implicit_mods
+                && da.fractured_mods == db.fractured_mods
+                && da.rune_mods == db.rune_mods
+                && da.desecrated_mods == db.desecrated_mods
+        }
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn extract_quality_from_properties(props: &[RawFetchProperty]) -> Option<u32> {
@@ -476,7 +799,8 @@ pub fn group_consecutive_listings(listings: Vec<PriceListing>) -> Vec<PriceListi
                 let same_seller = prev.seller_account == item.seller_account;
                 let same_price = prev.price_currency == item.price_currency
                     && (prev.price_amount - item.price_amount).abs() < 1e-6;
-                (same_seller && same_price).then_some(idx)
+                (same_seller && same_price && items_have_same_gear_signature(prev, &item))
+                    .then_some(idx)
             });
 
         if let Some(idx) = match_idx {
@@ -646,6 +970,87 @@ mod tests {
 
         let median = compute_median_summary(&grouped).expect("median summary");
         assert!(median.starts_with("Median:"));
+    }
+
+    #[test]
+    fn parses_full_item_details_and_keeps_distinct_rares_separate() {
+        let snapshot = NinjaSnapshot::default();
+        let now = Utc.with_ymd_and_hms(2026, 12, 14, 12, 0, 0).unwrap();
+
+        let raw_fetch = r#"{
+            "result": [
+                {
+                    "id": "rare1",
+                    "item": {
+                        "name": "<<set:MS>>Rapture Edge",
+                        "typeLine": "Cultist Bow",
+                        "baseType": "Cultist Bow",
+                        "frameType": 2,
+                        "identified": true,
+                        "ilvl": 82,
+                        "corrupted": false,
+                        "properties": [
+                            {"name": "Physical Damage", "values": [["120-210", 1]], "displayMode": 0},
+                            {"name": "Attacks per Second", "values": [["1.45", 1]], "displayMode": 0}
+                        ],
+                        "requirements": [
+                            {"name": "Requires Level {0}, {1} Dex", "values": [["78", 0], ["160", 0]], "displayMode": 3}
+                        ],
+                        "runeMods": ["20% increased Physical Damage"],
+                        "implicitMods": ["+20% to Critical Damage Bonus"],
+                        "fracturedMods": ["+140 to Accuracy Rating"],
+                        "explicitMods": ["[Physical|150% increased Physical Damage]", "Adds 20 to 40 Fire Damage"],
+                        "desecratedMods": ["+2 to Level of all Projectile Skills"],
+                        "extended": {"dps": 485.2, "pdps": 340.0, "edps": 145.2}
+                    },
+                    "listing": {
+                        "indexed": "2026-12-14T11:55:00Z",
+                        "price": {"amount": 5.0, "currency": "divine"},
+                        "account": {"name": "SellerA", "lastCharacterName": "BowVendor", "online": {"status": "online"}}
+                    }
+                },
+                {
+                    "id": "rare2",
+                    "item": {
+                        "name": "Gale Song",
+                        "typeLine": "Cultist Bow",
+                        "baseType": "Cultist Bow",
+                        "frameType": 2,
+                        "ilvl": 82,
+                        "explicitMods": ["90% increased Physical Damage"],
+                        "extended": {"dps": 290.0}
+                    },
+                    "listing": {
+                        "indexed": "2026-12-14T11:56:00Z",
+                        "price": {"amount": 5.0, "currency": "divine"},
+                        "account": {"name": "SellerA", "lastCharacterName": "BowVendor", "online": {"status": "online"}}
+                    }
+                }
+            ]
+        }"#;
+
+        let parsed = parse_fetch_listings(raw_fetch, &snapshot, now).expect("parse fetch details");
+        assert_eq!(parsed.len(), 2);
+        let d0 = parsed[0].details.as_ref().expect("details extracted");
+        assert_eq!(d0.name, "Rapture Edge");
+        assert_eq!(d0.type_line, "Cultist Bow");
+        assert_eq!(d0.frame_type, 2);
+        assert!(d0.fractured);
+        assert!(d0.desecrated);
+        assert_eq!(d0.dps, Some(485.2));
+        assert_eq!(d0.requirements, vec!["Requires Level 78, 160 Dex"]);
+        assert_eq!(d0.explicit_mods[0], "150% increased Physical Damage");
+        assert_eq!(d0.rune_mods, vec!["20% increased Physical Damage"]);
+        assert_eq!(
+            d0.desecrated_mods,
+            vec!["+2 to Level of all Projectile Skills"]
+        );
+
+        // Two distinct rare items from the same seller at the same price MUST stay separate.
+        let grouped = group_consecutive_listings(parsed);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].listed_count, 1);
+        assert_eq!(grouped[1].listed_count, 1);
     }
 
     #[test]

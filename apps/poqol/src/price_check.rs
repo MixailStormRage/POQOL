@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use core_types::{
-    Item, ItemCategory, ItemQueryFilters, ItemRarity, ListingStatus, Locale, ModKind, NinjaPrice,
-    PriceListing, ResolvedStatFilter, SearchProfile, StatMod, TradeSearchOutcome,
+    Item, ItemCategory, ItemQueryFilters, ItemRarity, ListedItemDetails, ListingStatus, Locale,
+    ModKind, NinjaPrice, PriceListing, ResolvedStatFilter, SearchProfile, StatMod,
+    TradeSearchOutcome,
 };
 use serde_json::Value;
 use slint::{Color, ModelRc, VecModel};
@@ -12,8 +13,9 @@ use trade_client::query_builder::{
     build_browser_trade_url, build_filters_for_profile, build_trade_query_json,
     suggest_default_profile,
 };
+use trade_client::{compute_median_summary, group_consecutive_listings};
 
-use crate::{AppWindow, PriceModFilterRow, TradeListingRow};
+use crate::{AppWindow, ListedItemModLine, PriceModFilterRow, TradeListingRow};
 
 /// Interactive Price Check session state for a single inspected Path of Exile 2 item.
 #[derive(Debug, Clone)]
@@ -24,6 +26,8 @@ pub struct PriceCheckSession {
     pub ninja_price: Option<NinjaPrice>,
     pub last_query_json: Value,
     pub last_outcome: Option<TradeSearchOutcome>,
+    pub inspected_listing_idx: Option<usize>,
+    pub loading_more: bool,
     pub trade_status: String,
     pub trade_error: Option<String>,
     pub trade_loading: bool,
@@ -52,6 +56,8 @@ impl PriceCheckSession {
             ninja_price,
             last_query_json,
             last_outcome: None,
+            inspected_listing_idx: None,
+            loading_more: false,
             trade_status: String::new(),
             trade_error: None,
             trade_loading: false,
@@ -89,7 +95,59 @@ impl PriceCheckSession {
             build_filters_for_profile(&self.item, profile, &self.filters.league, dicts);
         self.filters = filters;
         self.stat_filters = stat_filters;
+        self.inspected_listing_idx = None;
         self.rebuild_query();
+    }
+
+    /// Toggles selection of listing `index` in the floating comparison preview mini-card.
+    pub fn select_listing(&mut self, index: usize) -> bool {
+        let Some(ref outcome) = self.last_outcome else {
+            return false;
+        };
+        if index >= outcome.listings.len() || outcome.listings[index].details.is_none() {
+            return false;
+        }
+        if self.inspected_listing_idx == Some(index) {
+            self.inspected_listing_idx = None;
+        } else {
+            self.inspected_listing_idx = Some(index);
+        }
+        true
+    }
+
+    /// Closes the floating comparison preview mini-card if open.
+    pub fn close_listing_preview(&mut self) -> bool {
+        self.inspected_listing_idx.take().is_some()
+    }
+
+    /// Returns `(query_id, next_10_ids)` if additional un-fetched Trade2 results remain.
+    #[must_use]
+    pub fn next_fetch_batch(&self) -> Option<(String, Vec<String>)> {
+        let outcome = self.last_outcome.as_ref()?;
+        if outcome.fetched_count >= outcome.all_result_ids.len() {
+            return None;
+        }
+        let next_ids: Vec<String> = outcome.all_result_ids[outcome.fetched_count..]
+            .iter()
+            .take(10)
+            .cloned()
+            .collect();
+        (!next_ids.is_empty()).then(|| (outcome.query_id.clone(), next_ids))
+    }
+
+    /// Appends an additional batch of fetched listings without consuming a `Search` request.
+    pub fn append_more_listings(&mut self, mut more: Vec<PriceListing>, fetched_delta: usize) {
+        self.loading_more = false;
+        self.trade_loading = false;
+        let Some(ref mut outcome) = self.last_outcome else {
+            return;
+        };
+        outcome.listings.append(&mut more);
+        let merged = group_consecutive_listings(std::mem::take(&mut outcome.listings));
+        outcome.listings = merged;
+        outcome.fetched_count =
+            (outcome.fetched_count + fetched_delta).min(outcome.all_result_ids.len());
+        outcome.median_summary = compute_median_summary(&outcome.listings);
     }
 
     /// Toggles a modifier filter row by `index` and updates the query JSON.
@@ -220,6 +278,8 @@ impl PriceCheckSession {
         self.filters.league = league.to_owned();
         self.ninja_price = ninja.lookup_item(&self.item, dicts);
         self.last_outcome = None;
+        self.inspected_listing_idx = None;
+        self.loading_more = false;
         self.trade_error = None;
         self.trade_status = format!("League switched to {league}. Click Search Trade to query.");
         self.rebuild_query();
@@ -398,7 +458,7 @@ impl PriceCheckSession {
         }
 
         // Trade search state & listings
-        win.set_trade_loading(self.trade_loading);
+        win.set_trade_loading(self.trade_loading || self.loading_more);
         win.set_trade_status_text(self.trade_status.clone().into());
         win.set_trade_error_text(self.trade_error.clone().unwrap_or_default().into());
 
@@ -409,16 +469,112 @@ impl PriceCheckSession {
             };
             win.set_trade_summary_text(summary.into());
 
+            let remaining = outcome
+                .all_result_ids
+                .len()
+                .saturating_sub(outcome.fetched_count);
+            if remaining > 0 {
+                let batch = remaining.min(10);
+                win.set_trade_can_load_more(true);
+                win.set_trade_load_more_label(
+                    format!(
+                        "Load +{batch} ({}/{})",
+                        outcome.fetched_count,
+                        outcome.all_result_ids.len()
+                    )
+                    .into(),
+                );
+            } else {
+                win.set_trade_can_load_more(false);
+                win.set_trade_load_more_label("".into());
+            }
+
             let listing_rows: Vec<TradeListingRow> = outcome
                 .listings
                 .iter()
-                .map(|l| to_listing_row(l, dicts))
+                .enumerate()
+                .map(|(idx, l)| {
+                    to_listing_row(idx, self.inspected_listing_idx == Some(idx), l, dicts)
+                })
                 .collect();
             win.set_trade_listings(ModelRc::from(Rc::new(VecModel::from(listing_rows))));
         } else {
             win.set_trade_summary_text("TRADE LISTINGS".into());
+            win.set_trade_can_load_more(false);
+            win.set_trade_load_more_label("".into());
             win.set_trade_listings(ModelRc::from(Rc::new(
                 VecModel::<TradeListingRow>::default(),
+            )));
+        }
+
+        // Listed-item comparison preview mini-card
+        if let Some(sel_idx) = self.inspected_listing_idx
+            && let Some(listing) = self
+                .last_outcome
+                .as_ref()
+                .and_then(|o| o.listings.get(sel_idx))
+            && let Some(ref details) = listing.details
+        {
+            let title = if !details.name.is_empty() {
+                details.name.clone()
+            } else if !details.type_line.is_empty() {
+                details.type_line.clone()
+            } else {
+                details.base_type.clone()
+            };
+            let subtitle = if !details.name.is_empty() && !details.type_line.is_empty() {
+                details.type_line.clone()
+            } else {
+                String::new()
+            };
+
+            let currency_label = dicts.currency_label(&listing.price_currency);
+            let price_text = if listing.price_amount > 0.0 {
+                format!("{} {}", fmt_num(listing.price_amount), currency_label)
+            } else {
+                currency_label.to_owned()
+            };
+            let seller_name = if listing.seller_ign.is_empty() {
+                listing.seller_account.clone()
+            } else {
+                format!("{} ({})", listing.seller_ign, listing.seller_account)
+            };
+            let mut meta_parts = Vec::new();
+            if let Some(ilvl) = listing.item_level {
+                meta_parts.push(format!("iLvl {ilvl}"));
+            }
+            if let Some(q) = listing.quality
+                && q > 0
+            {
+                meta_parts.push(format!("Qual +{q}%"));
+            }
+            if details.sockets_count > 0 {
+                meta_parts.push(format!("Sockets: {}", details.sockets_count));
+            }
+            if !listing.relative_time.is_empty() {
+                meta_parts.push(format!("Listed {} ago", listing.relative_time));
+            }
+            if let Some(ref note) = details.note {
+                meta_parts.push(note.clone());
+            }
+
+            let preview_lines =
+                build_listing_preview_lines(&self.item, &self.stat_filters, listing, details);
+
+            win.set_preview_open(true);
+            win.set_preview_title(title.into());
+            win.set_preview_subtitle(subtitle.into());
+            win.set_preview_rarity_color(frame_type_color(details.frame_type));
+            win.set_preview_price_text(price_text.into());
+            win.set_preview_seller_text(seller_name.into());
+            win.set_preview_meta_text(meta_parts.join("  •  ").into());
+            win.set_preview_req_text(details.requirements.join("  •  ").into());
+            win.set_preview_corrupted(details.corrupted || listing.corrupted);
+            win.set_preview_lines(ModelRc::from(Rc::new(VecModel::from(preview_lines))));
+        } else {
+            win.set_preview_open(false);
+            win.set_preview_lines(ModelRc::from(Rc::new(
+                VecModel::<ListedItemModLine>::default(),
             )));
         }
     }
@@ -598,7 +754,12 @@ fn combat_prop_descriptor(item: &Item, filters: &ItemQueryFilters) -> (bool, boo
     (false, false, String::new())
 }
 
-fn to_listing_row(listing: &PriceListing, dicts: &TradeDictionaries) -> TradeListingRow {
+fn to_listing_row(
+    idx: usize,
+    selected: bool,
+    listing: &PriceListing,
+    dicts: &TradeDictionaries,
+) -> TradeListingRow {
     let currency_label = dicts.currency_label(&listing.price_currency);
     let price_text = if listing.price_amount > 0.0 {
         format!("{} {}", fmt_num(listing.price_amount), currency_label)
@@ -663,7 +824,26 @@ fn to_listing_row(listing: &PriceListing, dicts: &TradeDictionaries) -> TradeLis
         ListingStatus::Offline => ("OFFLINE", 2),
     };
 
+    let (has_details, quick_stats) = match listing.details {
+        Some(ref d) => {
+            let has_tooltip = !d.properties.is_empty()
+                || !d.explicit_mods.is_empty()
+                || !d.implicit_mods.is_empty()
+                || !d.enchant_mods.is_empty()
+                || !d.rune_mods.is_empty()
+                || !d.fractured_mods.is_empty()
+                || !d.desecrated_mods.is_empty()
+                || !d.crafted_mods.is_empty();
+            (has_tooltip, build_quick_stats(d))
+        }
+        None => (false, String::new()),
+    };
+
     TradeListingRow {
+        index: idx as i32,
+        selected,
+        has_details,
+        quick_stats: quick_stats.into(),
         price_text: price_text.into(),
         converted_text: converted_text.into(),
         count_badge: count_badge.into(),
@@ -673,6 +853,264 @@ fn to_listing_row(listing: &PriceListing, dicts: &TradeDictionaries) -> TradeLis
         status_label: status_label.into(),
         status_kind,
     }
+}
+
+fn build_quick_stats(d: &ListedItemDetails) -> String {
+    let mut parts = Vec::new();
+    if let Some(dps) = d.dps {
+        parts.push(format!("DPS {:.0}", dps));
+    }
+    if let Some(ar) = d.armour {
+        parts.push(format!("AR {ar}"));
+    }
+    if let Some(ev) = d.evasion {
+        parts.push(format!("EV {ev}"));
+    }
+    if let Some(es) = d.energy_shield {
+        parts.push(format!("ES {es}"));
+    }
+    let mod_count = d.fractured_mods.len()
+        + d.explicit_mods.len()
+        + d.desecrated_mods.len()
+        + d.crafted_mods.len();
+    if mod_count > 0 {
+        parts.push(format!("{mod_count} mods"));
+    }
+    parts.join(" • ")
+}
+
+fn frame_type_color(frame_type: u8) -> Color {
+    match frame_type {
+        0 => Color::from_rgb_u8(200, 200, 200),
+        1 => Color::from_rgb_u8(136, 136, 255),
+        2 => Color::from_rgb_u8(255, 255, 119),
+        3 => Color::from_rgb_u8(175, 96, 37),
+        4 => Color::from_rgb_u8(27, 162, 155),
+        5 => Color::from_rgb_u8(170, 158, 130),
+        6 => Color::from_rgb_u8(14, 186, 255),
+        9 => Color::from_rgb_u8(130, 230, 130),
+        _ => Color::from_rgb_u8(223, 207, 153),
+    }
+}
+
+fn mod_shape_key(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            out.push('#');
+            while let Some(&next) = chars.peek() {
+                if next.is_ascii_digit() || next == '.' {
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+        } else {
+            for lc in c.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
+}
+
+fn push_delta_f64(
+    lines: &mut Vec<ListedItemModLine>,
+    label: &str,
+    listed: Option<f64>,
+    yours: Option<f64>,
+) {
+    if let (Some(l_val), Some(y_val)) = (listed, yours) {
+        let diff = l_val - y_val;
+        let sign = if diff >= 0.5 {
+            1
+        } else if diff <= -0.5 {
+            -1
+        } else {
+            0
+        };
+        lines.push(ListedItemModLine {
+            kind: 7,
+            text: format!("{label}: {:.1} ({:+.1} vs yours {:.1})", l_val, diff, y_val).into(),
+            matched: false,
+            delta_sign: sign,
+        });
+    }
+}
+
+fn push_delta_u32(
+    lines: &mut Vec<ListedItemModLine>,
+    label: &str,
+    listed: Option<u32>,
+    yours: Option<u32>,
+) {
+    if let (Some(l_val), Some(y_val)) = (listed, yours) {
+        let diff = i64::from(l_val) - i64::from(y_val);
+        let sign = if diff > 0 {
+            1
+        } else if diff < 0 {
+            -1
+        } else {
+            0
+        };
+        lines.push(ListedItemModLine {
+            kind: 7,
+            text: format!("{label}: {l_val} ({diff:+} vs yours {y_val})").into(),
+            matched: false,
+            delta_sign: sign,
+        });
+    }
+}
+
+fn build_listing_preview_lines(
+    yours: &Item,
+    stat_filters: &[ResolvedStatFilter],
+    listing: &PriceListing,
+    details: &ListedItemDetails,
+) -> Vec<ListedItemModLine> {
+    let mut lines = Vec::new();
+
+    if let Some(ref w) = yours.weapon {
+        push_delta_f64(&mut lines, "Total DPS", details.dps, w.total_dps);
+        push_delta_f64(&mut lines, "Physical DPS", details.pdps, w.pdps);
+    }
+    if let Some(ref a) = yours.armour {
+        push_delta_u32(&mut lines, "Armour", details.armour, a.armour);
+        push_delta_u32(&mut lines, "Evasion", details.evasion, a.evasion);
+        push_delta_u32(
+            &mut lines,
+            "Energy Shield",
+            details.energy_shield,
+            a.energy_shield,
+        );
+    }
+    push_delta_u32(
+        &mut lines,
+        "Item Level",
+        listing.item_level,
+        yours.item_level,
+    );
+
+    if !lines.is_empty() {
+        lines.push(ListedItemModLine {
+            kind: 8,
+            text: String::new().into(),
+            matched: false,
+            delta_sign: 0,
+        });
+    }
+
+    if !details.properties.is_empty() {
+        for prop in &details.properties {
+            let text = if prop.value.is_empty() {
+                prop.name.clone()
+            } else {
+                format!("{}: {}", prop.name, prop.value)
+            };
+            lines.push(ListedItemModLine {
+                kind: 0,
+                text: text.into(),
+                matched: false,
+                delta_sign: i32::from(prop.augmented),
+            });
+        }
+        lines.push(ListedItemModLine {
+            kind: 8,
+            text: String::new().into(),
+            matched: false,
+            delta_sign: 0,
+        });
+    }
+
+    let filter_shapes: Vec<String> = stat_filters
+        .iter()
+        .map(|sf| mod_shape_key(&sf.text))
+        .collect();
+    let is_matched = |text: &str| {
+        let shape = mod_shape_key(text);
+        filter_shapes.contains(&shape)
+    };
+
+    let mut had_top_mods = false;
+    for text in &details.enchant_mods {
+        lines.push(ListedItemModLine {
+            kind: 1,
+            text: format!("[Enchant] {text}").into(),
+            matched: is_matched(text),
+            delta_sign: 0,
+        });
+        had_top_mods = true;
+    }
+    for text in &details.rune_mods {
+        lines.push(ListedItemModLine {
+            kind: 1,
+            text: format!("[Rune] {text}").into(),
+            matched: is_matched(text),
+            delta_sign: 0,
+        });
+        had_top_mods = true;
+    }
+    if had_top_mods {
+        lines.push(ListedItemModLine {
+            kind: 8,
+            text: String::new().into(),
+            matched: false,
+            delta_sign: 0,
+        });
+    }
+
+    if !details.implicit_mods.is_empty() {
+        for text in &details.implicit_mods {
+            lines.push(ListedItemModLine {
+                kind: 2,
+                text: text.clone().into(),
+                matched: is_matched(text),
+                delta_sign: 0,
+            });
+        }
+        lines.push(ListedItemModLine {
+            kind: 8,
+            text: String::new().into(),
+            matched: false,
+            delta_sign: 0,
+        });
+    }
+
+    for text in &details.fractured_mods {
+        lines.push(ListedItemModLine {
+            kind: 3,
+            text: format!("[Fractured] {text}").into(),
+            matched: is_matched(text),
+            delta_sign: 0,
+        });
+    }
+    for text in &details.explicit_mods {
+        lines.push(ListedItemModLine {
+            kind: 4,
+            text: text.clone().into(),
+            matched: is_matched(text),
+            delta_sign: 0,
+        });
+    }
+    for text in &details.desecrated_mods {
+        lines.push(ListedItemModLine {
+            kind: 5,
+            text: format!("[Desecrated] {text}").into(),
+            matched: is_matched(text),
+            delta_sign: 0,
+        });
+    }
+    for text in &details.crafted_mods {
+        lines.push(ListedItemModLine {
+            kind: 6,
+            text: format!("[Crafted] {text}").into(),
+            matched: is_matched(text),
+            delta_sign: 0,
+        });
+    }
+
+    lines
 }
 
 fn rarity_color(rarity: ItemRarity) -> Color {
@@ -1074,5 +1512,110 @@ mod tests {
         assert!(!session.filters.ilvl_enabled);
         assert!(session.toggle_prop("online"));
         assert_eq!(session.last_query_json["query"]["status"]["option"], "any");
+    }
+
+    #[test]
+    fn preview_card_compares_stats_highlights_matching_mods_and_paginates() {
+        let dicts = test_dicts();
+        let ninja = NinjaSnapshot::default();
+
+        let mut bow = base_item(ItemRarity::Rare, ItemCategory::Bow, "Cultist Bow");
+        bow.name = Some("Own Bow".to_owned());
+        bow.item_level = Some(80);
+        bow.weapon = Some(core_types::WeaponStats {
+            total_dps: Some(400.0),
+            pdps: Some(300.0),
+            ..Default::default()
+        });
+        bow.mods = vec![StatMod {
+            raw_text: "+80 to maximum Life".to_owned(),
+            template: "+# to maximum Life".to_owned(),
+            kind: ModKind::Explicit,
+            generation: Some(ModGeneration::Prefix),
+            affix_name: None,
+            tier: Some(2),
+            rank: None,
+            tags: Vec::new(),
+            scope: core_types::ModScope::Global,
+            unscalable: false,
+            forgemarked: false,
+            values: vec![StatValue::plain(80.0)],
+        }];
+
+        let mut session = PriceCheckSession::new_from_item(bow, "Standard", &dicts, &ninja);
+        session.last_outcome = Some(TradeSearchOutcome {
+            query_id: "q123".to_owned(),
+            total: 25,
+            listings: vec![PriceListing {
+                id: "l1".to_owned(),
+                price_amount: 3.0,
+                price_currency: "divine".to_owned(),
+                normalized_divine: Some(3.0),
+                normalized_exalted: Some(300.0),
+                seller_account: "Acc".to_owned(),
+                seller_ign: "Seller".to_owned(),
+                status: ListingStatus::Online,
+                indexed_at: String::new(),
+                relative_time: "5m".to_owned(),
+                item_level: Some(82),
+                quality: Some(20),
+                corrupted: false,
+                stack_size: None,
+                listed_count: 1,
+                details: Some(ListedItemDetails {
+                    name: "Other Bow".to_owned(),
+                    type_line: "Cultist Bow".to_owned(),
+                    base_type: "Cultist Bow".to_owned(),
+                    frame_type: 2,
+                    dps: Some(450.0),
+                    pdps: Some(350.0),
+                    explicit_mods: vec![
+                        "+95 to maximum Life".to_owned(),
+                        "Adds 10 to 20 Fire Damage".to_owned(),
+                    ],
+                    ..Default::default()
+                }),
+            }],
+            trade_url: "https://example.invalid".to_owned(),
+            median_summary: None,
+            all_result_ids: vec!["l1".into(), "l2".into(), "l3".into()],
+            fetched_count: 1,
+        });
+
+        assert!(session.select_listing(0));
+        assert_eq!(session.inspected_listing_idx, Some(0));
+
+        let listing = &session.last_outcome.as_ref().unwrap().listings[0];
+        let lines = build_listing_preview_lines(
+            &session.item,
+            &session.stat_filters,
+            listing,
+            listing.details.as_ref().unwrap(),
+        );
+        assert!(
+            lines.iter().any(|l| l.kind == 7
+                && l.delta_sign == 1
+                && l.text.contains("+50.0 vs yours 400.0"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.kind == 4 && l.matched && l.text == "+95 to maximum Life")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.kind == 4 && !l.matched && l.text == "Adds 10 to 20 Fire Damage")
+        );
+
+        // Pagination batch + append
+        let (qid, batch) = session.next_fetch_batch().unwrap();
+        assert_eq!(qid, "q123");
+        assert_eq!(batch, vec!["l2", "l3"]);
+        session.append_more_listings(Vec::new(), 2);
+        assert!(session.next_fetch_batch().is_none());
+
+        assert!(session.close_listing_preview());
+        assert_eq!(session.inspected_listing_idx, None);
     }
 }

@@ -15,6 +15,6 @@ pub use item::{
 pub use locale::Locale;
 pub use regex::{CharHealth, CharHealthLevel, RegexMode, RegexPreset};
 pub use trade::{
-    ItemQueryFilters, ListingStatus, NinjaPrice, PriceListing, ResolvedStatFilter, SearchProfile,
-    TradeSearchOutcome,
+    ItemQueryFilters, ListedItemDetails, ListedItemProperty, ListingStatus, NinjaPrice,
+    PriceListing, ResolvedStatFilter, SearchProfile, TradeSearchOutcome,
 };

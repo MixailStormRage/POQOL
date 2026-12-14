@@ -2,16 +2,27 @@
 //! with queue prevention (`prevent_queue_creation`) to avoid HTTP 429 penalties.
 
 use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use reqwest::header::HeaderMap;
+use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
 use crate::TradeError;
 
-const DEFAULT_DESYNC_MARGIN: Duration = Duration::from_millis(1000);
+const DEFAULT_DESYNC_MARGIN: Duration = Duration::from_millis(2000);
 const QUEUE_PREVENT_THRESHOLD: Duration = Duration::from_millis(1500);
+
+/// Human-readable snapshot of active Trade2 API quota / cooldown state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RateLimitStatus {
+    pub cooldown_secs: u64,
+    pub summary: String,
+}
 
 /// Trade API endpoint quota bucket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,14 +102,37 @@ struct BucketState {
 impl BucketState {
     fn with_defaults(bucket: RateLimitBucket, desync_margin: Duration) -> Self {
         let windows = match bucket {
-            RateLimitBucket::Search | RateLimitBucket::Fetch => {
-                vec![SlidingWindow::new(2, 5.0, desync_margin)]
-            }
+            RateLimitBucket::Search => vec![
+                SlidingWindow::new(2, 5.0, desync_margin),
+                SlidingWindow::new(8, 60.0, desync_margin),
+            ],
+            RateLimitBucket::Fetch => vec![
+                SlidingWindow::new(4, 5.0, desync_margin),
+                SlidingWindow::new(12, 60.0, desync_margin),
+            ],
             RateLimitBucket::Data => vec![SlidingWindow::new(5, 10.0, desync_margin)],
         };
         Self {
             windows,
             penalty_until: None,
+        }
+    }
+
+    fn tightest_remaining(&mut self, now: Instant) -> (usize, usize) {
+        let mut best_rem = usize::MAX;
+        let mut best_max = 1usize;
+        for w in &mut self.windows {
+            w.prune(now);
+            let rem = w.max_hits.saturating_sub(w.hits.len());
+            if rem < best_rem || (rem == best_rem && w.max_hits < best_max) {
+                best_rem = rem;
+                best_max = w.max_hits;
+            }
+        }
+        if best_rem == usize::MAX {
+            (1, 1)
+        } else {
+            (best_rem, best_max)
         }
     }
 
@@ -251,12 +285,33 @@ pub fn parse_retry_after(headers: &HeaderMap) -> Option<u64> {
         .ok()
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedWindow {
+    max_hits: usize,
+    window_secs: f64,
+    hit_unix_ms: Vec<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedBucket {
+    windows: Vec<PersistedWindow>,
+    penalty_until_unix_ms: Option<i64>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedRateLimiterState {
+    search: Option<PersistedBucket>,
+    fetch: Option<PersistedBucket>,
+    data: Option<PersistedBucket>,
+}
+
 /// Thread-safe adaptive rate limiter shared across all `TradeClient` requests.
 #[derive(Debug)]
 pub struct AdaptiveRateLimiter {
     buckets: Mutex<HashMap<RateLimitBucket, BucketState>>,
     desync_margin: Duration,
     queue_prevent_threshold: Duration,
+    persist_path: Option<PathBuf>,
 }
 
 impl Default for AdaptiveRateLimiter {
@@ -281,6 +336,79 @@ impl AdaptiveRateLimiter {
             buckets: Mutex::new(map),
             desync_margin,
             queue_prevent_threshold,
+            persist_path: None,
+        }
+    }
+
+    /// Creates an [`AdaptiveRateLimiter`] that restores and persists sliding windows and active
+    /// server penalties to `cache_path` across application restarts.
+    #[must_use]
+    pub fn with_persistence(cache_path: PathBuf) -> Self {
+        let mut limiter = Self::new(DEFAULT_DESYNC_MARGIN, QUEUE_PREVENT_THRESHOLD);
+        limiter.load_from_disk_at(&cache_path, Instant::now(), Utc::now().timestamp_millis());
+        limiter.persist_path = Some(cache_path);
+        limiter
+    }
+
+    /// Returns current remaining slot counts or active server cooldown duration for UI display.
+    #[must_use]
+    pub fn status_summary(&self) -> RateLimitStatus {
+        let now = Instant::now();
+        let Ok(mut guard) = self.buckets.lock() else {
+            return RateLimitStatus {
+                cooldown_secs: 0,
+                summary: "API Quota: Ready".to_owned(),
+            };
+        };
+
+        let mut max_penalty = Duration::ZERO;
+        let mut max_queue_wait = Duration::ZERO;
+        let mut s_quota = (2usize, 2usize);
+        let mut f_quota = (4usize, 4usize);
+
+        for bucket in [
+            RateLimitBucket::Search,
+            RateLimitBucket::Fetch,
+            RateLimitBucket::Data,
+        ] {
+            let state = guard
+                .entry(bucket)
+                .or_insert_with(|| BucketState::with_defaults(bucket, self.desync_margin));
+            max_penalty = max_penalty.max(state.active_penalty(now));
+            if matches!(bucket, RateLimitBucket::Search | RateLimitBucket::Fetch) {
+                let wait = state.estimate_wait(1, now);
+                max_queue_wait = max_queue_wait.max(wait);
+                let quota = state.tightest_remaining(now);
+                match bucket {
+                    RateLimitBucket::Search => s_quota = quota,
+                    RateLimitBucket::Fetch => f_quota = quota,
+                    RateLimitBucket::Data => {}
+                }
+            }
+        }
+
+        let quota_detail = format!(
+            "Search {}/{} • Fetch {}/{}",
+            s_quota.0, s_quota.1, f_quota.0, f_quota.1
+        );
+
+        if !max_penalty.is_zero() {
+            let secs = max_penalty.as_secs().max(1);
+            RateLimitStatus {
+                cooldown_secs: secs,
+                summary: format!("Rate limit cooldown: {secs}s ({quota_detail})"),
+            }
+        } else if max_queue_wait >= self.queue_prevent_threshold {
+            let secs = max_queue_wait.as_secs().max(1);
+            RateLimitStatus {
+                cooldown_secs: secs,
+                summary: format!("Quota full — wait {secs}s ({quota_detail})"),
+            }
+        } else {
+            RateLimitStatus {
+                cooldown_secs: 0,
+                summary: format!("API Quota: {quota_detail}"),
+            }
         }
     }
 
@@ -347,6 +475,8 @@ impl AdaptiveRateLimiter {
                         w.prune(now);
                         w.hits.push_back(now);
                     }
+                    drop(guard);
+                    self.persist_now();
                     return Ok(());
                 }
                 needed
@@ -369,6 +499,7 @@ impl AdaptiveRateLimiter {
     /// Synchronizes internal sliding windows and penalty state from GGG response headers.
     pub fn update_from_headers(&self, bucket: RateLimitBucket, headers: &HeaderMap) {
         self.update_from_headers_at(bucket, headers, Instant::now());
+        self.persist_now();
     }
 
     fn update_from_headers_at(&self, bucket: RateLimitBucket, headers: &HeaderMap, now: Instant) {
@@ -392,6 +523,14 @@ impl AdaptiveRateLimiter {
             } else {
                 SlidingWindow::new(limit.max_hits, limit.window_secs, self.desync_margin)
             };
+            // Anchor the last client hit to response arrival `now` to prevent RTT drift causing
+            // the client window to expire earlier than GGG's server-side window.
+            if rstate.current_hits > 0
+                && let Some(last) = win.hits.back_mut()
+                && *last < now
+            {
+                *last = now;
+            }
             win.sync_server_hits(rstate.current_hits, now);
             next_windows.push(win);
             max_penalty = max_penalty.max(rstate.active_penalty_secs);
@@ -417,7 +556,7 @@ impl AdaptiveRateLimiter {
 
     /// Records an HTTP 429 penalty duration on `bucket`.
     pub fn record_429(&self, bucket: RateLimitBucket, headers: &HeaderMap) {
-        self.update_from_headers(bucket, headers);
+        self.update_from_headers_at(bucket, headers, Instant::now());
         let retry_secs = parse_retry_after(headers).unwrap_or(10).max(1);
         if let Ok(mut guard) = self.buckets.lock() {
             let state = guard
@@ -429,6 +568,133 @@ impl AdaptiveRateLimiter {
                 None => until,
             });
         }
+        self.persist_now();
+    }
+
+    fn persist_now(&self) {
+        let Some(ref path) = self.persist_path else {
+            return;
+        };
+        self.save_to_disk_at(path, Instant::now(), Utc::now().timestamp_millis());
+    }
+
+    fn save_to_disk_at(&self, path: &PathBuf, now: Instant, now_utc_ms: i64) {
+        let snapshot = {
+            let Ok(mut guard) = self.buckets.lock() else {
+                return;
+            };
+            PersistedRateLimiterState {
+                search: guard
+                    .get_mut(&RateLimitBucket::Search)
+                    .map(|b| serialize_bucket(b, now, now_utc_ms)),
+                fetch: guard
+                    .get_mut(&RateLimitBucket::Fetch)
+                    .map(|b| serialize_bucket(b, now, now_utc_ms)),
+                data: guard
+                    .get_mut(&RateLimitBucket::Data)
+                    .map(|b| serialize_bucket(b, now, now_utc_ms)),
+            }
+        };
+
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            let _ = fs::write(path, json);
+        }
+    }
+
+    fn load_from_disk_at(&self, path: &PathBuf, now: Instant, now_utc_ms: i64) {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_str::<PersistedRateLimiterState>(&raw) else {
+            return;
+        };
+        let Ok(mut guard) = self.buckets.lock() else {
+            return;
+        };
+
+        for (bucket, persisted) in [
+            (RateLimitBucket::Search, parsed.search),
+            (RateLimitBucket::Fetch, parsed.fetch),
+            (RateLimitBucket::Data, parsed.data),
+        ] {
+            if let Some(pb) = persisted {
+                let restored = deserialize_bucket(pb, self.desync_margin, now, now_utc_ms);
+                guard.insert(bucket, restored);
+            }
+        }
+    }
+}
+
+fn serialize_bucket(state: &mut BucketState, now: Instant, now_utc_ms: i64) -> PersistedBucket {
+    let windows = state
+        .windows
+        .iter_mut()
+        .map(|w| {
+            w.prune(now);
+            let hit_unix_ms = w
+                .hits
+                .iter()
+                .map(|&hit| {
+                    let age_ms = now.saturating_duration_since(hit).as_millis() as i64;
+                    now_utc_ms - age_ms
+                })
+                .collect();
+            PersistedWindow {
+                max_hits: w.max_hits,
+                window_secs: w.base_window_secs,
+                hit_unix_ms,
+            }
+        })
+        .collect();
+
+    let penalty_until_unix_ms = state
+        .active_penalty(now)
+        .checked_sub(Duration::from_millis(1))
+        .map(|rem| now_utc_ms + rem.as_millis() as i64 + 1);
+
+    PersistedBucket {
+        windows,
+        penalty_until_unix_ms,
+    }
+}
+
+fn deserialize_bucket(
+    pb: PersistedBucket,
+    desync_margin: Duration,
+    now: Instant,
+    now_utc_ms: i64,
+) -> BucketState {
+    let mut windows = Vec::with_capacity(pb.windows.len());
+    for pw in pb.windows {
+        let mut win = SlidingWindow::new(pw.max_hits, pw.window_secs, desync_margin);
+        let mut instants: Vec<Instant> = pw
+            .hit_unix_ms
+            .into_iter()
+            .filter_map(|ms| {
+                let age_ms = (now_utc_ms - ms).max(0) as u64;
+                let age = Duration::from_millis(age_ms);
+                if age >= win.effective_window {
+                    None
+                } else {
+                    Some(now.checked_sub(age).unwrap_or(now))
+                }
+            })
+            .collect();
+        instants.sort();
+        win.hits = instants.into();
+        windows.push(win);
+    }
+
+    let penalty_until = pb.penalty_until_unix_ms.and_then(|until_ms| {
+        (until_ms > now_utc_ms).then(|| now + Duration::from_millis((until_ms - now_utc_ms) as u64))
+    });
+
+    BucketState {
+        windows,
+        penalty_until,
     }
 }
 
@@ -510,5 +776,57 @@ mod tests {
         assert!(
             matches!(err, TradeError::RateLimited { retry_after_secs } if retry_after_secs >= 12)
         );
+    }
+
+    #[test]
+    fn anchors_last_hit_to_response_time_to_prevent_rtt_drift() {
+        let rl = AdaptiveRateLimiter::new(Duration::from_secs(2), Duration::from_millis(1500));
+        let send_t = Instant::now();
+        {
+            let mut guard = rl.buckets.lock().unwrap();
+            let st = guard.get_mut(&RateLimitBucket::Search).unwrap();
+            for w in &mut st.windows {
+                w.hits.push_back(send_t);
+            }
+        }
+        let recv_t = send_t + Duration::from_secs(3);
+        let headers = make_headers(&[
+            ("x-rate-limit-rules", "Ip"),
+            ("x-rate-limit-ip", "2:5:60"),
+            ("x-rate-limit-ip-state", "1:5:0"),
+        ]);
+        rl.update_from_headers_at(RateLimitBucket::Search, &headers, recv_t);
+
+        let guard = rl.buckets.lock().unwrap();
+        let st = guard.get(&RateLimitBucket::Search).unwrap();
+        assert_eq!(st.windows[0].hits.back(), Some(&recv_t));
+    }
+
+    #[test]
+    fn persists_and_reloads_active_windows_and_penalty() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "poqol-rl-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+        let cache_file = tmp_dir.join("rate_limit_state.json");
+        let now = Instant::now();
+        let now_ms = Utc::now().timestamp_millis();
+
+        let rl1 = AdaptiveRateLimiter::new(Duration::from_secs(2), Duration::from_millis(1500));
+        let headers = make_headers(&[
+            ("x-rate-limit-rules", "Ip"),
+            ("x-rate-limit-ip", "2:5:60"),
+            ("x-rate-limit-ip-state", "2:5:30"),
+        ]);
+        rl1.update_from_headers_at(RateLimitBucket::Search, &headers, now);
+        rl1.save_to_disk_at(&cache_file, now, now_ms);
+
+        let rl2 = AdaptiveRateLimiter::new(Duration::from_secs(2), Duration::from_millis(1500));
+        rl2.load_from_disk_at(&cache_file, now, now_ms);
+        let st = rl2.status_summary();
+        assert!(st.cooldown_secs >= 29);
+        assert!(st.summary.contains("Rate limit cooldown"));
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }
