@@ -1,14 +1,14 @@
 const fallbackRelease = {
-  version: "1.0.2-beta",
-  tag: "v1.0.2-beta",
+  version: "1.0.3-beta",
+  tag: "v1.0.3-beta",
   assetName: "poqol.exe",
   isExe: true,
   zipUrl:
-    "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.2-beta/poqol.exe",
+    "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.3-beta/poqol.exe",
   shaUrl:
-    "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.2-beta/poqol.exe.sha256",
-  releaseUrl: "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.2-beta",
-  sizeBytes: 25880064,
+    "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.3-beta/poqol.exe.sha256",
+  releaseUrl: "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.3-beta",
+  sizeBytes: 25880576,
 };
 
 let activeRelease = { ...fallbackRelease };

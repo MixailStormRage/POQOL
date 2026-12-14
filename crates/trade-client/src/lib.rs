@@ -20,7 +20,7 @@ use core_types::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::data_cache::{TradeDictionaries, trade_host};
 use crate::happy_eyeballs::CachingHappyEyeballsResolver;
@@ -382,7 +382,7 @@ struct SearchResponse {
 
 #[derive(Debug, Deserialize)]
 struct FetchResponse {
-    result: Vec<Option<RawFetchEntry>>,
+    result: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -399,13 +399,49 @@ const fn default_true() -> bool {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawFetchMod {
+    Text(String),
+    Structured(RawStructuredMod),
+    Other(#[allow(dead_code)] Value),
+}
+
+#[derive(Debug, Deserialize)]
+struct RawStructuredMod {
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
+    #[serde(default)]
+    flags: Option<RawModFlags>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawModFlags {
+    #[serde(default)]
+    fractured: bool,
+    #[serde(default)]
+    desecrated: bool,
+    #[serde(default)]
+    crafted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawOnlineField {
+    State(RawOnlineState),
+    Flag(bool),
+    Other(#[allow(dead_code)] Value),
+}
+
+#[derive(Debug, Deserialize)]
 struct RawFetchItem {
     #[serde(default)]
-    name: String,
+    name: Option<String>,
     #[serde(rename = "typeLine", default)]
-    type_line: String,
+    type_line: Option<String>,
     #[serde(rename = "baseType", default)]
-    base_type: String,
+    base_type: Option<String>,
     #[serde(rename = "frameType", default)]
     frame_type: u8,
     #[serde(default = "default_true")]
@@ -424,22 +460,24 @@ struct RawFetchItem {
     sockets: Vec<Value>,
     #[serde(default)]
     properties: Vec<RawFetchProperty>,
+    #[serde(rename = "grantedSkills", default)]
+    granted_skills: Vec<RawFetchProperty>,
     #[serde(default)]
     requirements: Vec<RawFetchProperty>,
     #[serde(rename = "enchantMods", default)]
-    enchant_mods: Vec<String>,
+    enchant_mods: Vec<RawFetchMod>,
     #[serde(rename = "runeMods", default)]
-    rune_mods: Vec<String>,
+    rune_mods: Vec<RawFetchMod>,
     #[serde(rename = "implicitMods", default)]
-    implicit_mods: Vec<String>,
+    implicit_mods: Vec<RawFetchMod>,
     #[serde(rename = "fracturedMods", default)]
-    fractured_mods: Vec<String>,
+    fractured_mods: Vec<RawFetchMod>,
     #[serde(rename = "explicitMods", default)]
-    explicit_mods: Vec<String>,
+    explicit_mods: Vec<RawFetchMod>,
     #[serde(rename = "desecratedMods", default)]
-    desecrated_mods: Vec<String>,
+    desecrated_mods: Vec<RawFetchMod>,
     #[serde(rename = "craftedMods", default)]
-    crafted_mods: Vec<String>,
+    crafted_mods: Vec<RawFetchMod>,
     #[serde(default)]
     extended: Option<RawFetchExtended>,
     #[serde(default)]
@@ -451,9 +489,9 @@ struct RawFetchProperty {
     #[serde(default)]
     r#type: Option<u32>,
     #[serde(default)]
-    name: String,
+    name: Option<String>,
     #[serde(default)]
-    values: Vec<Vec<Value>>,
+    values: Vec<Value>,
     #[serde(rename = "displayMode", default)]
     display_mode: Option<u32>,
 }
@@ -477,7 +515,7 @@ struct RawFetchExtended {
 #[derive(Debug, Deserialize)]
 struct RawFetchListing {
     #[serde(default)]
-    indexed: String,
+    indexed: Option<String>,
     #[serde(default)]
     fee: Option<u64>,
     #[serde(default)]
@@ -487,17 +525,20 @@ struct RawFetchListing {
 
 #[derive(Debug, Deserialize)]
 struct RawListingPrice {
-    amount: f64,
-    currency: String,
+    #[serde(default)]
+    amount: Option<f64>,
+    #[serde(default)]
+    currency: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawListingAccount {
-    name: String,
-    #[serde(rename = "lastCharacterName", default)]
-    last_character_name: String,
     #[serde(default)]
-    online: Option<RawOnlineState>,
+    name: Option<String>,
+    #[serde(rename = "lastCharacterName", default)]
+    last_character_name: Option<String>,
+    #[serde(default)]
+    online: Option<RawOnlineField>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -516,16 +557,28 @@ pub fn parse_fetch_listings(
         .map_err(|err| TradeError::InvalidResponse(format!("invalid Trade fetch JSON: {err}")))?;
 
     let mut out = Vec::with_capacity(payload.result.len());
-    for entry_opt in payload.result {
-        let Some(entry) = entry_opt else {
+    for raw_entry in payload.result {
+        if raw_entry.is_null() {
             continue;
+        }
+        let entry: RawFetchEntry = match serde_json::from_value(raw_entry) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                warn!(error = %err, "Skipping malformed Trade2 fetch entry");
+                continue;
+            }
         };
         if entry.gone {
             continue;
         }
 
         let (price_amount, price_currency) = match entry.listing.price {
-            Some(p) => (p.amount, p.currency),
+            Some(p) => (
+                p.amount.unwrap_or(0.0),
+                p.currency
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or_else(|| "no price".to_owned()),
+            ),
             None => (0.0, "no price".to_owned()),
         };
 
@@ -534,14 +587,20 @@ pub fn parse_fetch_listings(
 
         let status = if entry.listing.fee.is_some() {
             ListingStatus::InstantBuyout
-        } else if let Some(ref online) = entry.listing.account.online {
-            if online.status.as_deref() == Some("afk") {
-                ListingStatus::Afk
-            } else {
-                ListingStatus::Online
-            }
         } else {
-            ListingStatus::Offline
+            match entry.listing.account.online {
+                Some(RawOnlineField::State(ref st)) => {
+                    if st.status.as_deref() == Some("afk") {
+                        ListingStatus::Afk
+                    } else {
+                        ListingStatus::Online
+                    }
+                }
+                Some(RawOnlineField::Flag(true)) => ListingStatus::Online,
+                None | Some(RawOnlineField::Flag(false)) | Some(RawOnlineField::Other(_)) => {
+                    ListingStatus::Offline
+                }
+            }
         };
 
         let quality = extract_quality_from_properties(&entry.item.properties);
@@ -549,7 +608,8 @@ pub fn parse_fetch_listings(
             .item
             .ilvl
             .or_else(|| extract_ilvl_from_properties(&entry.item.properties));
-        let relative_time = format_relative_time(&entry.listing.indexed, now);
+        let indexed_at = entry.listing.indexed.unwrap_or_default();
+        let relative_time = format_relative_time(&indexed_at, now);
         let details = build_listed_item_details(&entry.item);
 
         out.push(PriceListing {
@@ -558,10 +618,14 @@ pub fn parse_fetch_listings(
             price_currency,
             normalized_divine,
             normalized_exalted,
-            seller_account: entry.listing.account.name,
-            seller_ign: entry.listing.account.last_character_name,
+            seller_account: entry.listing.account.name.unwrap_or_default(),
+            seller_ign: entry
+                .listing
+                .account
+                .last_character_name
+                .unwrap_or_default(),
             status,
-            indexed_at: entry.listing.indexed,
+            indexed_at,
             relative_time,
             item_level,
             quality,
@@ -607,19 +671,29 @@ fn clean_trade_markup(raw: &str) -> String {
     out.replace('\r', "").replace('\n', " ")
 }
 
-fn clean_mod_list(raw: &[String]) -> Vec<String> {
-    raw.iter()
-        .map(|s| clean_trade_markup(s))
-        .filter(|s| !s.is_empty())
-        .collect()
+fn extract_mod_text(m: &RawFetchMod) -> Option<String> {
+    let raw = match m {
+        RawFetchMod::Text(s) => s.as_str(),
+        RawFetchMod::Structured(st) => st.description.as_deref()?,
+        RawFetchMod::Other(_) => return None,
+    };
+    let cleaned = clean_trade_markup(raw);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn clean_mod_list(raw: &[RawFetchMod]) -> Vec<String> {
+    raw.iter().filter_map(extract_mod_text).collect()
 }
 
 fn format_fetch_property(prop: &RawFetchProperty) -> Option<ListedItemProperty> {
-    let mut name = clean_trade_markup(&prop.name);
+    let mut name = clean_trade_markup(prop.name.as_deref().unwrap_or(""));
     let mut rendered_vals = Vec::with_capacity(prop.values.len());
     let mut any_aug = false;
 
-    for pair in &prop.values {
+    for val_entry in &prop.values {
+        let Some(pair) = val_entry.as_array() else {
+            continue;
+        };
         let Some(first) = pair.first() else {
             continue;
         };
@@ -663,6 +737,7 @@ fn build_listed_item_details(item: &RawFetchItem) -> ListedItemDetails {
     let properties = item
         .properties
         .iter()
+        .chain(item.granted_skills.iter())
         .filter_map(format_fetch_property)
         .collect();
 
@@ -698,13 +773,48 @@ fn build_listed_item_details(item: &RawFetchItem) -> ListedItemDetails {
         None => (None, None, None, None, None, None),
     };
 
-    let fractured_mods = clean_mod_list(&item.fractured_mods);
-    let desecrated_mods = clean_mod_list(&item.desecrated_mods);
+    let mut fractured_mods = clean_mod_list(&item.fractured_mods);
+    let mut desecrated_mods = clean_mod_list(&item.desecrated_mods);
+    let mut crafted_mods = clean_mod_list(&item.crafted_mods);
+    let mut explicit_mods = Vec::new();
+
+    for m in &item.explicit_mods {
+        let Some(text) = extract_mod_text(m) else {
+            continue;
+        };
+        if let RawFetchMod::Structured(st) = m {
+            let domain = st.domain.as_deref().unwrap_or("");
+            let flags = st.flags.as_ref();
+            let is_fractured = domain == "fractured" || flags.is_some_and(|f| f.fractured);
+            let is_desecrated = domain == "desecrated" || flags.is_some_and(|f| f.desecrated);
+            let is_crafted = domain == "crafted" || flags.is_some_and(|f| f.crafted);
+
+            if is_fractured {
+                if !fractured_mods.contains(&text) {
+                    fractured_mods.push(text);
+                }
+                continue;
+            }
+            if is_desecrated {
+                if !desecrated_mods.contains(&text) {
+                    desecrated_mods.push(text);
+                }
+                continue;
+            }
+            if is_crafted {
+                if !crafted_mods.contains(&text) {
+                    crafted_mods.push(text);
+                }
+                continue;
+            }
+        }
+        explicit_mods.push(text);
+    }
 
     ListedItemDetails {
-        name: clean_trade_markup(&item.name),
-        type_line: clean_trade_markup(&item.type_line),
-        base_type: clean_trade_markup(&item.base_type),
+        name: clean_trade_markup(item.name.as_deref().unwrap_or("")),
+        type_line: clean_trade_markup(item.type_line.as_deref().unwrap_or("")),
+        base_type: clean_trade_markup(item.base_type.as_deref().unwrap_or("")),
         frame_type: item.frame_type,
         identified: item.identified,
         corrupted: item.corrupted,
@@ -717,9 +827,9 @@ fn build_listed_item_details(item: &RawFetchItem) -> ListedItemDetails {
         rune_mods: clean_mod_list(&item.rune_mods),
         implicit_mods: clean_mod_list(&item.implicit_mods),
         fractured_mods,
-        explicit_mods: clean_mod_list(&item.explicit_mods),
+        explicit_mods,
         desecrated_mods,
-        crafted_mods: clean_mod_list(&item.crafted_mods),
+        crafted_mods,
         dps,
         pdps,
         edps,
@@ -758,9 +868,11 @@ fn items_have_same_gear_signature(a: &PriceListing, b: &PriceListing) -> bool {
 
 fn extract_quality_from_properties(props: &[RawFetchProperty]) -> Option<u32> {
     for prop in props {
-        if (prop.r#type == Some(6) || prop.name.eq_ignore_ascii_case("Quality"))
+        let name = prop.name.as_deref().unwrap_or("");
+        if (prop.r#type == Some(6) || name.eq_ignore_ascii_case("Quality"))
             && let Some(first) = prop.values.first()
-            && let Some(val_str) = first.first().and_then(Value::as_str)
+            && let Some(arr) = first.as_array()
+            && let Some(val_str) = arr.first().and_then(Value::as_str)
         {
             let digits: String = val_str.chars().filter(char::is_ascii_digit).collect();
             if let Ok(q) = digits.parse::<u32>() {
@@ -775,7 +887,8 @@ fn extract_ilvl_from_properties(props: &[RawFetchProperty]) -> Option<u32> {
     for prop in props {
         if prop.r#type == Some(78)
             && let Some(first) = prop.values.first()
-            && let Some(val_str) = first.first().and_then(Value::as_str)
+            && let Some(arr) = first.as_array()
+            && let Some(val_str) = arr.first().and_then(Value::as_str)
             && let Ok(lvl) = val_str.trim().parse::<u32>()
         {
             return Some(lvl);
@@ -1051,6 +1164,105 @@ mod tests {
         assert_eq!(grouped.len(), 2);
         assert_eq!(grouped[0].listed_count, 1);
         assert_eq!(grouped[1].listed_count, 1);
+    }
+
+    #[test]
+    fn parses_live_poe2_structured_mods_and_offline_boolean_online_field() {
+        let snapshot = NinjaSnapshot::default();
+        let now = Utc.with_ymd_and_hms(2026, 12, 15, 0, 0, 0).unwrap();
+
+        let live_payload = r#"{
+            "result": [
+                {
+                    "id": "live_en_bow",
+                    "listing": {
+                        "indexed": "2026-12-14T23:45:00Z",
+                        "price": {"type": "~b/o", "amount": 1, "currency": "alch"},
+                        "account": {"name": "EarnsPOE#7042", "online": {"league": "Conquerors of Wraeclast"}, "lastCharacterName": "Earns_Stancing"}
+                    },
+                    "item": {
+                        "name": "Fate Siege",
+                        "typeLine": "Ironwood Shortbow",
+                        "baseType": "Ironwood Shortbow",
+                        "ilvl": 68,
+                        "identified": true,
+                        "properties": [
+                            {"name": "[Bow]", "values": [], "displayMode": 0, "type": 109},
+                            {"name": "[Physical] Damage", "values": [["71-131", 1]], "displayMode": 0, "type": 9}
+                        ],
+                        "requirements": [
+                            {"name": "Level", "values": [["67", 0]], "displayMode": 0, "type": 62}
+                        ],
+                        "explicitMods": [
+                            {"description": "73% increased [Physical] Damage", "domain": "explicit", "hash": "stat.explicit.stat_1509134228", "mods": [{"name": "Heavy", "tier": "P8"}]},
+                            {"description": "+15 to [Dexterity|Dexterity]", "domain": "explicit", "hash": "stat.explicit.stat_3261801346"}
+                        ],
+                        "frameType": 2,
+                        "extended": {"dps": 151.88, "pdps": 151.88, "edps": 0}
+                    }
+                },
+                {
+                    "id": "live_ru_trap_offline",
+                    "listing": {
+                        "indexed": "2026-12-14T22:00:00Z",
+                        "price": {"type": "~price", "amount": 5, "currency": "divine"},
+                        "account": {"name": "LovelyKeeper#1124", "online": false}
+                    },
+                    "item": {
+                        "name": "Ненавистная конструкция",
+                        "typeLine": "Ловушка-жаровня",
+                        "baseType": "Ловушка-жаровня",
+                        "ilvl": 29,
+                        "fractured": true,
+                        "grantedSkills": [
+                            {"name": "Дарует умение", "values": [["Ловушка со шрапнелью", 25]], "displayMode": 0}
+                        ],
+                        "runeMods": [
+                            {"description": "Добавляет от 1 до 10 урона от [Lightning|молнии]", "domain": "rune"}
+                        ],
+                        "implicitMods": [
+                            {"description": "Накладываемые [Ignite|поджоги] распространяются", "domain": "implicit"}
+                        ],
+                        "explicitMods": [
+                            {"description": "+3 к уровню всех умений [Trap|ловушек]", "flags": {"fractured": true}, "domain": "fractured"},
+                            {"description": "+66 к [Accuracy|меткости]", "domain": "explicit"},
+                            {"description": "+10% от тайного ремесла", "domain": "desecrated"}
+                        ],
+                        "frameType": 2
+                    }
+                },
+                null
+            ]
+        }"#;
+
+        let parsed = parse_fetch_listings(live_payload, &snapshot, now)
+            .expect("must parse live structured PoE 2 fetch response");
+        assert_eq!(parsed.len(), 2);
+
+        assert_eq!(parsed[0].status, ListingStatus::Online);
+        let d0 = parsed[0].details.as_ref().expect("en details");
+        assert_eq!(d0.name, "Fate Siege");
+        assert_eq!(d0.explicit_mods[0], "73% increased Physical Damage");
+        assert_eq!(d0.explicit_mods[1], "+15 to Dexterity");
+        assert_eq!(d0.properties[0].name, "Bow");
+
+        assert_eq!(parsed[1].status, ListingStatus::Offline);
+        let d1 = parsed[1].details.as_ref().expect("ru details");
+        assert!(d1.fractured);
+        assert!(d1.desecrated);
+        assert_eq!(d1.rune_mods, vec!["Добавляет от 1 до 10 урона от молнии"]);
+        assert_eq!(
+            d1.implicit_mods,
+            vec!["Накладываемые поджоги распространяются"]
+        );
+        assert_eq!(d1.fractured_mods, vec!["+3 к уровню всех умений ловушек"]);
+        assert_eq!(d1.explicit_mods, vec!["+66 к меткости"]);
+        assert_eq!(d1.desecrated_mods, vec!["+10% от тайного ремесла"]);
+        assert!(
+            d1.properties
+                .iter()
+                .any(|p| p.name == "Дарует умение" && p.value == "Ловушка со шрапнелью")
+        );
     }
 
     #[test]
