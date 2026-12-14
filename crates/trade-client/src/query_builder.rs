@@ -3,7 +3,7 @@
 
 use core_types::{
     Item, ItemCategory, ItemQueryFilters, ItemRarity, Locale, ModKind, ModScope,
-    ResolvedStatFilter, SearchProfile, StatMod,
+    PriceCurrencyFilter, ResolvedStatFilter, SearchProfile, StatMod,
 };
 use serde_json::{Map, Value, json};
 
@@ -102,6 +102,7 @@ pub fn build_filters_for_profile(
         fractured: Some(item.flags.fractured),
         fractured_enabled: matches!(profile, SearchProfile::Exact) && item.flags.fractured,
         online_only: true,
+        price_currency: PriceCurrencyFilter::default(),
     };
 
     // Enable weapon DPS / primary armour defence filters on QuickPrice & Exact when appropriate.
@@ -535,6 +536,18 @@ pub fn build_trade_query_json(
         );
     }
 
+    // trade_filters (buyout currency equivalent)
+    let mut trade_filters = Map::new();
+    if let Some(price_opt) = filters.price_currency.as_trade_option() {
+        trade_filters.insert("price".to_owned(), json!({ "option": price_opt }));
+    }
+    if !trade_filters.is_empty() {
+        all_filters.insert(
+            "trade_filters".to_owned(),
+            json!({ "filters": trade_filters }),
+        );
+    }
+
     query.insert("filters".to_owned(), Value::Object(all_filters));
 
     // stats
@@ -853,5 +866,34 @@ mod tests {
             b_q["query"]["filters"]["equipment_filters"]["filters"]["pdps"]["min"],
             540.0
         );
+    }
+
+    #[test]
+    fn builds_trade_price_currency_equivalent_filter() {
+        let dicts = make_dicts();
+        let ring = make_base_item(ItemRarity::Rare, ItemCategory::Ring, "Prismatic Ring");
+        let (mut filters, stats) =
+            build_filters_for_profile(&ring, SearchProfile::QuickPrice, "Standard", &dicts);
+
+        // ExaltedEquivalent omits trade_filters for default relative sorting.
+        let default_q = build_trade_query_json(&ring, &filters, &stats);
+        assert!(default_q["query"]["filters"].get("trade_filters").is_none());
+
+        let expected = [
+            (PriceCurrencyFilter::ExaltedOrDivine, "exalted_divine"),
+            (PriceCurrencyFilter::Exalted, "exalted"),
+            (PriceCurrencyFilter::Divine, "divine"),
+            (PriceCurrencyFilter::Chaos, "chaos"),
+            (PriceCurrencyFilter::Annul, "annul"),
+            (PriceCurrencyFilter::Mirror, "mirror"),
+        ];
+        for (currency, option_str) in expected {
+            filters.price_currency = currency;
+            let q = build_trade_query_json(&ring, &filters, &stats);
+            assert_eq!(
+                q["query"]["filters"]["trade_filters"]["filters"]["price"]["option"],
+                option_str
+            );
+        }
     }
 }

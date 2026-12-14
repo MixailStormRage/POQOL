@@ -16,7 +16,10 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use core_types::{AppConfig, Locale, PriceListing, SearchProfile, TradeSearchOutcome, UiTheme};
+use core_types::{
+    AppConfig, Locale, PriceCurrencyFilter, PriceListing, SearchProfile, TradeSearchOutcome,
+    UiTheme,
+};
 use item_parser::parse_item;
 use log_watcher::{LogEvent, LogWatcherHandle, detect_client_log_path, spawn_watcher};
 use price_check::PriceCheckSession;
@@ -78,6 +81,7 @@ enum AppCommand {
     },
     CycleLeague,
     SelectProfile(i32),
+    SelectPriceCurrency(i32),
     TogglePropFilter(String),
     ToggleModFilter(i32),
     NudgeModMin(i32, i32),
@@ -998,6 +1002,7 @@ async fn run_orchestrator(
                         let mut session = PriceCheckSession::new_from_item(
                             *item,
                             &state.config.league,
+                            state.config.price_currency,
                             &dicts,
                             &ninja,
                         );
@@ -1103,6 +1108,41 @@ async fn run_orchestrator(
                                 true,
                                 false,
                             );
+                        }
+                    }
+                    AppCommand::SelectPriceCurrency(index) => {
+                        let currency = PriceCurrencyFilter::from_index(index);
+                        if state.config.price_currency != currency {
+                            state.config.price_currency = currency;
+                            if let Err(err) = config::save_at(&state.config_path, &state.config) {
+                                warn!(error = %err, "Failed to persist selected price currency");
+                            }
+                        }
+                        if let Some(ref mut session) = state.session {
+                            if session.set_price_currency(currency) {
+                                let dicts =
+                                    state.trade_client.dictionaries_cached(session.item.locale);
+                                push_session_to_ui(
+                                    &weak_window,
+                                    &shared_handle,
+                                    session,
+                                    &dicts,
+                                    false,
+                                    state.click_through,
+                                    false,
+                                    false,
+                                );
+                            }
+                        } else {
+                            let weak = weak_window.clone();
+                            let currency_idx = currency.to_index();
+                            let currency_label = currency.label().to_owned();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(win) = weak.upgrade() {
+                                    win.set_active_price_currency(currency_idx);
+                                    win.set_active_price_currency_label(currency_label.into());
+                                }
+                            });
                         }
                     }
                     AppCommand::TogglePropFilter(key) => {
@@ -1403,6 +1443,7 @@ async fn run_orchestrator(
                             match result {
                                 Ok(outcome) => {
                                     session.trade_error = None;
+                                    session.query_dirty = false;
                                     session.trade_status = if outcome.total == 0 {
                                         "No matching listings found. Try Broad profile or relax a modifier filter.".to_owned()
                                     } else {
@@ -2116,6 +2157,8 @@ fn main() -> anyhow::Result<()> {
     window.set_config_path_text(loaded.path.display().to_string().into());
     window.set_config_warning_text(loaded.warning.clone().unwrap_or_default().into());
     window.set_league_text(loaded.config.league.clone().into());
+    window.set_active_price_currency(loaded.config.price_currency.to_index());
+    window.set_active_price_currency_label(loaded.config.price_currency.label().into());
     window.set_trade_data_status_text("Trade2 dictionaries: loading...".into());
     window.set_ninja_status_text("poe.ninja/poe2: syncing...".into());
 
@@ -2172,6 +2215,12 @@ fn main() -> anyhow::Result<()> {
         let tx = cmd_tx.clone();
         window.on_select_profile_requested(move |idx| {
             let _ = tx.send(AppCommand::SelectProfile(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_select_price_currency_requested(move |idx| {
+            let _ = tx.send(AppCommand::SelectPriceCurrency(idx));
         });
     }
     {

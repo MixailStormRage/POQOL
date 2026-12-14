@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use core_types::{
     Item, ItemCategory, ItemQueryFilters, ItemRarity, ListedItemDetails, ListingStatus, Locale,
-    ModKind, NinjaPrice, PriceListing, ResolvedStatFilter, SearchProfile, StatMod,
-    TradeSearchOutcome,
+    ModKind, NinjaPrice, PriceCurrencyFilter, PriceListing, ResolvedStatFilter, SearchProfile,
+    StatMod, TradeSearchOutcome,
 };
 use serde_json::Value;
 use slint::{Color, ModelRc, VecModel};
@@ -25,6 +25,7 @@ pub struct PriceCheckSession {
     pub stat_filters: Vec<ResolvedStatFilter>,
     pub ninja_price: Option<NinjaPrice>,
     pub last_query_json: Value,
+    pub query_dirty: bool,
     pub last_outcome: Option<TradeSearchOutcome>,
     pub inspected_listing_idx: Option<usize>,
     pub loading_more: bool,
@@ -41,11 +42,13 @@ impl PriceCheckSession {
     pub fn new_from_item(
         item: Item,
         league: &str,
+        price_currency: PriceCurrencyFilter,
         dicts: &TradeDictionaries,
         ninja: &NinjaSnapshot,
     ) -> Self {
         let profile = suggest_default_profile(&item);
-        let (filters, stat_filters) = build_filters_for_profile(&item, profile, league, dicts);
+        let (mut filters, stat_filters) = build_filters_for_profile(&item, profile, league, dicts);
+        filters.price_currency = price_currency;
         let ninja_price = ninja.lookup_item(&item, dicts);
         let last_query_json = build_trade_query_json(&item, &filters, &stat_filters);
 
@@ -55,6 +58,7 @@ impl PriceCheckSession {
             stat_filters,
             ninja_price,
             last_query_json,
+            query_dirty: true,
             last_outcome: None,
             inspected_listing_idx: None,
             loading_more: false,
@@ -91,12 +95,30 @@ impl PriceCheckSession {
 
     /// Switches the active [`SearchProfile`] and rebuilds filters, mod selection, and Trade2 JSON.
     pub fn switch_profile(&mut self, profile: SearchProfile, dicts: &TradeDictionaries) {
-        let (filters, stat_filters) =
+        let price_currency = self.filters.price_currency;
+        let (mut filters, stat_filters) =
             build_filters_for_profile(&self.item, profile, &self.filters.league, dicts);
+        filters.price_currency = price_currency;
         self.filters = filters;
         self.stat_filters = stat_filters;
         self.inspected_listing_idx = None;
         self.rebuild_query();
+    }
+
+    /// Updates the buyout currency equivalent filter and rebuilds Trade2 query JSON.
+    pub fn set_price_currency(&mut self, currency: PriceCurrencyFilter) -> bool {
+        if self.filters.price_currency == currency {
+            return false;
+        }
+        self.filters.price_currency = currency;
+        self.inspected_listing_idx = None;
+        self.trade_error = None;
+        self.trade_status = format!(
+            "Price equivalent: {}. Click Search Trade to query.",
+            currency.label()
+        );
+        self.rebuild_query();
+        true
     }
 
     /// Toggles selection of listing `index` in the floating comparison preview mini-card.
@@ -285,13 +307,18 @@ impl PriceCheckSession {
         self.rebuild_query();
     }
 
-    /// Builds the official Trade2 browser URL for the current query (using cached `query_id` if present).
+    /// Builds the official Trade2 browser URL for the current query (using cached `query_id` if present and unchanged).
     #[must_use]
     pub fn browser_url(&self) -> String {
+        let query_id = self
+            .last_outcome
+            .as_ref()
+            .filter(|_| !self.query_dirty)
+            .map(|o| o.query_id.as_str());
         build_browser_trade_url(
             self.item.locale,
             &self.filters.league,
-            self.last_outcome.as_ref().map(|o| o.query_id.as_str()),
+            query_id,
             &self.last_query_json,
         )
     }
@@ -330,6 +357,8 @@ impl PriceCheckSession {
         win.set_item_flags_line(build_flags_line(&self.item).into());
         win.set_item_affix_summary(build_affix_summary(&self.item).into());
         win.set_active_profile(self.filters.profile.to_index());
+        win.set_active_price_currency(self.filters.price_currency.to_index());
+        win.set_active_price_currency_label(self.filters.price_currency.label().into());
 
         // poe.ninja banner
         match &self.ninja_price {
@@ -561,7 +590,6 @@ impl PriceCheckSession {
             let preview_lines =
                 build_listing_preview_lines(&self.item, &self.stat_filters, listing, details);
 
-            win.set_preview_open(true);
             win.set_preview_title(title.into());
             win.set_preview_subtitle(subtitle.into());
             win.set_preview_rarity_color(frame_type_color(details.frame_type));
@@ -571,6 +599,7 @@ impl PriceCheckSession {
             win.set_preview_req_text(details.requirements.join("  •  ").into());
             win.set_preview_corrupted(details.corrupted || listing.corrupted);
             win.set_preview_lines(ModelRc::from(Rc::new(VecModel::from(preview_lines))));
+            win.set_preview_open(true);
         } else {
             win.set_preview_open(false);
             win.set_preview_lines(ModelRc::from(Rc::new(
@@ -646,6 +675,7 @@ impl PriceCheckSession {
     }
 
     fn rebuild_query(&mut self) {
+        self.query_dirty = true;
         self.last_query_json =
             build_trade_query_json(&self.item, &self.filters, &self.stat_filters);
     }
@@ -1422,7 +1452,13 @@ mod tests {
         );
 
         let div = base_item(ItemRarity::Currency, ItemCategory::Currency, "Divine Orb");
-        let session = PriceCheckSession::new_from_item(div, "Standard", &dicts, &ninja);
+        let session = PriceCheckSession::new_from_item(
+            div,
+            "Standard",
+            PriceCurrencyFilter::default(),
+            &dicts,
+            &ninja,
+        );
         assert!(session.ninja_price.is_some());
         assert!(!session.should_auto_search_trade());
 
@@ -1441,7 +1477,13 @@ mod tests {
         );
         let mut hh = base_item(ItemRarity::Unique, ItemCategory::Belt, "Heavy Belt");
         hh.name = Some("Headhunter".to_owned());
-        let hh_session = PriceCheckSession::new_from_item(hh, "Standard", &dicts, &ninja);
+        let hh_session = PriceCheckSession::new_from_item(
+            hh,
+            "Standard",
+            PriceCurrencyFilter::default(),
+            &dicts,
+            &ninja,
+        );
         assert!(hh_session.ninja_price.is_some());
         assert!(hh_session.should_auto_search_trade());
     }
@@ -1468,7 +1510,13 @@ mod tests {
             values: vec![StatValue::with_range(80.0, 70.0, 89.0)],
         }];
 
-        let mut session = PriceCheckSession::new_from_item(ring, "Standard", &dicts, &ninja);
+        let mut session = PriceCheckSession::new_from_item(
+            ring,
+            "Standard",
+            PriceCurrencyFilter::default(),
+            &dicts,
+            &ninja,
+        );
         assert_eq!(session.filters.profile, SearchProfile::QuickPrice);
         assert!(session.stat_filters[0].enabled);
         assert_eq!(session.stat_filters[0].min, Some(68.0));
@@ -1542,7 +1590,13 @@ mod tests {
             values: vec![StatValue::plain(80.0)],
         }];
 
-        let mut session = PriceCheckSession::new_from_item(bow, "Standard", &dicts, &ninja);
+        let mut session = PriceCheckSession::new_from_item(
+            bow,
+            "Standard",
+            PriceCurrencyFilter::default(),
+            &dicts,
+            &ninja,
+        );
         session.last_outcome = Some(TradeSearchOutcome {
             query_id: "q123".to_owned(),
             total: 25,
@@ -1617,5 +1671,49 @@ mod tests {
 
         assert!(session.close_listing_preview());
         assert_eq!(session.inspected_listing_idx, None);
+    }
+
+    #[test]
+    fn price_currency_filter_persists_across_profile_switch_and_updates_browser_url() {
+        let dicts = test_dicts();
+        let ninja = NinjaSnapshot::default();
+        let ring = base_item(ItemRarity::Rare, ItemCategory::Ring, "Prismatic Ring");
+
+        let mut session = PriceCheckSession::new_from_item(
+            ring,
+            "Standard",
+            PriceCurrencyFilter::ExaltedEquivalent,
+            &dicts,
+            &ninja,
+        );
+        session.query_dirty = false;
+        session.last_outcome = Some(TradeSearchOutcome {
+            query_id: "q123".to_owned(),
+            total: 1,
+            listings: Vec::new(),
+            trade_url: "https://www.pathofexile.com/trade2/search/poe2/Standard/q123".to_owned(),
+            median_summary: None,
+            all_result_ids: Vec::new(),
+            fetched_count: 0,
+        });
+        assert!(session.browser_url().ends_with("/q123"));
+
+        assert!(session.set_price_currency(PriceCurrencyFilter::Divine));
+        assert!(!session.set_price_currency(PriceCurrencyFilter::Divine));
+        assert!(session.query_dirty);
+        assert_eq!(
+            session.last_query_json["query"]["filters"]["trade_filters"]["filters"]["price"]["option"],
+            "divine"
+        );
+        let browser = session.browser_url();
+        assert!(browser.contains("?q="));
+        assert!(browser.contains("divine"));
+
+        session.switch_profile(SearchProfile::Broad, &dicts);
+        assert_eq!(session.filters.price_currency, PriceCurrencyFilter::Divine);
+        assert_eq!(
+            session.last_query_json["query"]["filters"]["trade_filters"]["filters"]["price"]["option"],
+            "divine"
+        );
     }
 }

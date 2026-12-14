@@ -594,6 +594,8 @@ export component AppWindow inherits Window {
     in property <string> trade-data-status-text: "Trade2 dictionaries: loading...";
     in property <string> ninja-status-text: "poe.ninja/poe2: syncing...";
     in property <int> active-profile: 0; // 0=QuickPrice, 1=Exact, 2=Broad, 3=CraftingBase
+    in property <int> active-price-currency: 0; // 0=ExEq, 1=Ex+Div, 2=Exalted, 3=Divine, 4=Chaos, 5=Annul, 6=Mirror
+    in property <string> active-price-currency-label: "Exalted Orb Equivalent";
 
     in property <bool> has-ninja-price: false;
     in property <string> ninja-price-text: "";
@@ -720,6 +722,7 @@ export component AppWindow inherits Window {
     callback parse-clipboard-requested();
     callback cycle-league-requested();
     callback select-profile-requested(int);
+    callback select-price-currency-requested(int);
     callback toggle-prop-filter-requested(string);
     callback toggle-mod-filter-requested(int);
     callback nudge-mod-min-requested(int, int);
@@ -1519,6 +1522,69 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    // Buyout Currency Equivalent Selector Row
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            Text {
+                                text: "Price:";
+                                color: #9e9178;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+
+                            FilterPillButton {
+                                label: "Ex Eq";
+                                active: root.active-price-currency == 0;
+                                clicked => { root.select-price-currency-requested(0); }
+                            }
+                            FilterPillButton {
+                                label: "Ex + Div";
+                                active: root.active-price-currency == 1;
+                                clicked => { root.select-price-currency-requested(1); }
+                            }
+                            FilterPillButton {
+                                label: "Exalted";
+                                active: root.active-price-currency == 2;
+                                clicked => { root.select-price-currency-requested(2); }
+                            }
+                            FilterPillButton {
+                                label: "Divine";
+                                active: root.active-price-currency == 3;
+                                clicked => { root.select-price-currency-requested(3); }
+                            }
+                            FilterPillButton {
+                                label: "Chaos";
+                                active: root.active-price-currency == 4;
+                                clicked => { root.select-price-currency-requested(4); }
+                            }
+                            FilterPillButton {
+                                label: "Annul";
+                                active: root.active-price-currency == 5;
+                                clicked => { root.select-price-currency-requested(5); }
+                            }
+                            FilterPillButton {
+                                label: "Mirror";
+                                active: root.active-price-currency == 6;
+                                clicked => { root.select-price-currency-requested(6); }
+                            }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.active-price-currency-label;
+                            color: #9e9178;
+                            font-size: 10px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
                     // 2-Column Workspace: Modifier Filters (Left) | Trade Listings (Right)
                     HorizontalLayout {
                         spacing: 8px;
@@ -1829,51 +1895,55 @@ export component AppWindow inherits Window {
                                         vertical-stretch: 1;
 
                                         for line in root.preview-lines: Rectangle {
-                                            min-height: line.kind == 8 ? 7px : 18px;
-                                            border-radius: 3px;
-                                            background: line.kind == 7
-                                                ? (line.delta-sign > 0 ? #152b1dee : (line.delta-sign < 0 ? #2e1717ee : #1c1812ee))
-                                                : (line.matched ? #241f12ee : transparent);
-                                            border-width: (line.kind == 7 || line.matched) ? 1px : 0px;
-                                            border-color: line.kind == 7
-                                                ? (line.delta-sign > 0 ? #36784dee : (line.delta-sign < 0 ? #7a3636ee : #3b3224))
-                                                : (line.matched ? #6e5727 : transparent);
+                                            background: transparent;
 
-                                            if line.kind == 8: Rectangle {
-                                                height: 1px;
-                                                y: 3px;
-                                                width: parent.width;
-                                                background: #362d20;
-                                            }
+                                            VerticalLayout {
+                                                padding-top: line.kind == 8 ? 4px : 1px;
+                                                padding-bottom: line.kind == 8 ? 4px : 1px;
 
-                                            if line.kind != 8: HorizontalLayout {
-                                                padding-left: (line.kind == 7 || line.matched) ? 6px : 2px;
-                                                padding-right: 4px;
-                                                padding-top: 2px;
-                                                padding-bottom: 2px;
+                                                if line.kind == 8: Rectangle {
+                                                    height: 1px;
+                                                    background: #362d20;
+                                                }
 
-                                                Text {
-                                                    horizontal-stretch: 1;
-                                                    text: (line.matched && line.kind != 7) ? ("★ " + line.text) : line.text;
-                                                    color: line.kind == 7
-                                                        ? (line.delta-sign > 0 ? #8ce0ad : (line.delta-sign < 0 ? #f29b9b : #dfcf99))
-                                                        : (line.matched
-                                                            ? #f7df96
-                                                            : (line.kind == 0
-                                                                ? (line.delta-sign > 0 ? #9bbef8 : #e6dfd3)
-                                                                : (line.kind == 1
-                                                                    ? #9ad0f5
-                                                                    : (line.kind == 2
-                                                                        ? #b8c7fa
-                                                                        : (line.kind == 3
-                                                                            ? #e0b86e
-                                                                            : (line.kind == 5
-                                                                                ? #8ce0ad
-                                                                                : (line.kind == 6 ? #d5dcff : #9cb6f7)))))));
-                                                    font-size: line.kind == 7 ? 10px : 10.5px;
-                                                    font-weight: (line.kind == 7 || line.matched) ? 600 : 400;
-                                                    wrap: word-wrap;
-                                                    vertical-alignment: center;
+                                                if line.kind != 8: Rectangle {
+                                                    border-radius: 3px;
+                                                    background: line.kind == 7
+                                                        ? (line.delta-sign > 0 ? #152b1dee : (line.delta-sign < 0 ? #2e1717ee : #1c1812ee))
+                                                        : (line.matched ? #241f12ee : transparent);
+                                                    border-width: (line.kind == 7 || line.matched) ? 1px : 0px;
+                                                    border-color: line.kind == 7
+                                                        ? (line.delta-sign > 0 ? #36784dee : (line.delta-sign < 0 ? #7a3636ee : #3b3224))
+                                                        : (line.matched ? #6e5727 : transparent);
+
+                                                    VerticalLayout {
+                                                        padding-left: (line.kind == 7 || line.matched) ? 6px : 3px;
+                                                        padding-right: 4px;
+                                                        padding-top: 2px;
+                                                        padding-bottom: 2px;
+
+                                                        Text {
+                                                            text: (line.matched && line.kind != 7) ? ("★ " + line.text) : line.text;
+                                                            color: line.kind == 7
+                                                                ? (line.delta-sign > 0 ? #8ce0ad : (line.delta-sign < 0 ? #f29b9b : #dfcf99))
+                                                                : (line.matched
+                                                                    ? #f7df96
+                                                                    : (line.kind == 0
+                                                                        ? (line.delta-sign > 0 ? #9bbef8 : #e6dfd3)
+                                                                        : (line.kind == 1
+                                                                            ? #9ad0f5
+                                                                            : (line.kind == 2
+                                                                                ? #b8c7fa
+                                                                                : (line.kind == 3
+                                                                                    ? #e0b86e
+                                                                                    : (line.kind == 5
+                                                                                        ? #8ce0ad
+                                                                                        : (line.kind == 6 ? #d5dcff : #9cb6f7)))))));
+                                                            font-size: line.kind == 7 ? 10px : 10.5px;
+                                                            font-weight: (line.kind == 7 || line.matched) ? 600 : 400;
+                                                            wrap: word-wrap;
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

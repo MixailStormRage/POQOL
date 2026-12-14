@@ -47,6 +47,77 @@ impl SearchProfile {
     }
 }
 
+/// Buyout price currency equivalent filter mapped to PoE 2 Trade2 `trade_filters.filters.price.option`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PriceCurrencyFilter {
+    #[default]
+    ExaltedEquivalent,
+    ExaltedOrDivine,
+    Exalted,
+    Divine,
+    Chaos,
+    Annul,
+    Mirror,
+}
+
+impl PriceCurrencyFilter {
+    /// Returns the PoE 2 Trade2 API `price.option` value, or `None` for default Exalted Orb Equivalent sorting.
+    #[must_use]
+    pub const fn as_trade_option(self) -> Option<&'static str> {
+        match self {
+            Self::ExaltedEquivalent => None,
+            Self::ExaltedOrDivine => Some("exalted_divine"),
+            Self::Exalted => Some("exalted"),
+            Self::Divine => Some("divine"),
+            Self::Chaos => Some("chaos"),
+            Self::Annul => Some("annul"),
+            Self::Mirror => Some("mirror"),
+        }
+    }
+
+    /// Returns a human-readable currency equivalent label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ExaltedEquivalent => "Exalted Orb Equivalent",
+            Self::ExaltedOrDivine => "Exalted or Divine Orbs",
+            Self::Exalted => "Exalted Orb",
+            Self::Divine => "Divine Orb",
+            Self::Chaos => "Chaos Orb",
+            Self::Annul => "Orb of Annulment",
+            Self::Mirror => "Mirror of Kalandra",
+        }
+    }
+
+    /// Converts a zero-based UI index into a [`PriceCurrencyFilter`].
+    #[must_use]
+    pub const fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::ExaltedOrDivine,
+            2 => Self::Exalted,
+            3 => Self::Divine,
+            4 => Self::Chaos,
+            5 => Self::Annul,
+            6 => Self::Mirror,
+            _ => Self::ExaltedEquivalent,
+        }
+    }
+
+    /// Converts this [`PriceCurrencyFilter`] into a zero-based UI index.
+    #[must_use]
+    pub const fn to_index(self) -> i32 {
+        match self {
+            Self::ExaltedEquivalent => 0,
+            Self::ExaltedOrDivine => 1,
+            Self::Exalted => 2,
+            Self::Divine => 3,
+            Self::Chaos => 4,
+            Self::Annul => 5,
+            Self::Mirror => 6,
+        }
+    }
+}
+
 /// Seller / trade listing availability state.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListingStatus {
@@ -208,6 +279,8 @@ pub struct ItemQueryFilters {
     pub fractured: Option<bool>,
     pub fractured_enabled: bool,
     pub online_only: bool,
+    #[serde(default)]
+    pub price_currency: PriceCurrencyFilter,
 }
 
 /// Complete response from executing a Trade2 `search` + `fetch` pipeline.
@@ -235,6 +308,28 @@ mod tests {
             assert_eq!(profile.to_index(), idx);
         }
         assert_eq!(SearchProfile::from_index(99), SearchProfile::QuickPrice);
+    }
+
+    #[test]
+    fn price_currency_filter_roundtrips_indices_and_trade_options() {
+        let expected_options = [
+            (0, None),
+            (1, Some("exalted_divine")),
+            (2, Some("exalted")),
+            (3, Some("divine")),
+            (4, Some("chaos")),
+            (5, Some("annul")),
+            (6, Some("mirror")),
+        ];
+        for (idx, opt) in expected_options {
+            let filter = PriceCurrencyFilter::from_index(idx);
+            assert_eq!(filter.to_index(), idx);
+            assert_eq!(filter.as_trade_option(), opt);
+        }
+        assert_eq!(
+            PriceCurrencyFilter::from_index(99),
+            PriceCurrencyFilter::ExaltedEquivalent
+        );
     }
 
     #[test]

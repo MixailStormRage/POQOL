@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Locale;
+use crate::{Locale, PriceCurrencyFilter};
 
 /// Overlay color theme presets selectable in Settings.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -65,6 +65,9 @@ pub struct AppConfig {
     /// Automatically query Trade2 API when inspecting non-currency items via Ctrl+D.
     #[serde(default = "default_true")]
     pub auto_search_trade: bool,
+    /// Preferred buyout price currency equivalent filter for Trade2 queries.
+    #[serde(default)]
+    pub price_currency: PriceCurrencyFilter,
     /// Optional path to the PoE 2 `Client.txt` log file.
     pub client_log_path: Option<PathBuf>,
     /// Overlay window behavior settings.
@@ -81,6 +84,7 @@ impl Default for AppConfig {
             theme: UiTheme::default(),
             check_updates_on_startup: true,
             auto_search_trade: true,
+            price_currency: PriceCurrencyFilter::default(),
             client_log_path: None,
             overlay: OverlayConfig::default(),
             hotkeys: HotkeyConfig::default(),
@@ -147,6 +151,7 @@ mod tests {
             theme: UiTheme::MidnightSlate,
             check_updates_on_startup: false,
             auto_search_trade: false,
+            price_currency: PriceCurrencyFilter::Divine,
             client_log_path: Some(PathBuf::from(r"C:\Games\PoE2\logs\Client.txt")),
             overlay: OverlayConfig {
                 follow_game_focus: false,
@@ -169,6 +174,10 @@ mod tests {
         assert_eq!(parsed.locale, Locale::En);
         assert!(parsed.check_updates_on_startup);
         assert!(parsed.auto_search_trade);
+        assert_eq!(
+            parsed.price_currency,
+            PriceCurrencyFilter::ExaltedEquivalent
+        );
         assert!(parsed.overlay.follow_game_focus);
         assert_eq!(parsed.hotkeys.toggle_overlay, "Shift+Space");
         assert_eq!(parsed.hotkeys.toggle_click_through, "Ctrl+Shift+T");
