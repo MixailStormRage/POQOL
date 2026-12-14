@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "core-types"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "serde",
  "serde_json",
@@ -905,7 +905,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "data-etl"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "anyhow",
  "core-types",
@@ -2758,7 +2758,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "item-parser"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "core-types",
  "thiserror 2.0.21",
@@ -3060,7 +3060,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "log-watcher"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "notify",
  "thiserror 2.0.21",
@@ -3198,7 +3198,7 @@ dependencies = [
 
 [[package]]
 name = "mod-db"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "core-types",
  "item-parser",
@@ -4158,7 +4158,7 @@ dependencies = [
 
 [[package]]
 name = "poqol"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "anyhow",
  "core-types",
@@ -4434,7 +4434,7 @@ dependencies = [
 
 [[package]]
 name = "regex-gen"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "core-types",
  "serde",
@@ -5772,7 +5772,7 @@ dependencies = [
 
 [[package]]
 name = "trade-client"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "chrono",
  "core-types",
@@ -6446,7 +6446,7 @@ dependencies = [
 
 [[package]]
 name = "win-platform"
-version = "1.0.3-beta"
+version = "1.0.4-beta"
 dependencies = [
  "arboard",
  "global-hotkey",

@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// Current release tag embedded into this build.
-pub const CURRENT_RELEASE_TAG: &str = "v1.0.3-beta";
+pub const CURRENT_RELEASE_TAG: &str = "v1.0.4-beta";
 
 /// Public GitHub Releases web URL.
 pub const RELEASES_PAGE_URL: &str = "https://github.com/MixailStormRage/POQOL/releases";
@@ -275,6 +275,7 @@ mod tests {
         assert!(is_newer_release("v1.0-beta", "v1.0.1-beta"));
         assert!(is_newer_release("v1.0.1-beta", "v1.0.2-beta"));
         assert!(is_newer_release("v1.0.2-beta", "v1.0.3-beta"));
+        assert!(is_newer_release("v1.0.3-beta", "v1.0.4-beta"));
         assert!(is_newer_release("v1.0-beta", "v1.0-rc.1"));
         assert!(is_newer_release("v1.0-beta", "v1.0"));
         assert!(is_newer_release("v1.0-beta", "v1.0.0"));
