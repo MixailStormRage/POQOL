@@ -616,6 +616,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -3987,12 +3988,15 @@ dependencies = [
  "directories",
  "item-parser",
  "raw-window-handle",
+ "serde_json",
  "slint",
  "slint-build",
  "tokio",
  "toml",
  "tracing",
  "tracing-subscriber",
+ "trade-client",
+ "webbrowser",
  "win-platform",
  "winresource",
 ]
@@ -5494,8 +5498,15 @@ dependencies = [
 name = "trade-client"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "core-types",
  "reqwest",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

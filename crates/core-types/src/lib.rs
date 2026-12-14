@@ -14,4 +14,7 @@ pub use item::{
 };
 pub use locale::Locale;
 pub use regex::{RegexMode, RegexPreset};
-pub use trade::PriceListing;
+pub use trade::{
+    ItemQueryFilters, ListingStatus, NinjaPrice, PriceListing, ResolvedStatFilter, SearchProfile,
+    TradeSearchOutcome,
+};

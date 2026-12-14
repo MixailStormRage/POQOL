@@ -1,12 +1,113 @@
 import { ListView } from "std-widgets.slint";
 
-export struct ParsedModRow {
+export struct PriceModFilterRow {
+    index: int,
     badge: string,
     tier-text: string,
     text: string,
     meta-text: string,
     is-special: bool,
     is-local: bool,
+    can-filter: bool,
+    enabled: bool,
+    has-numeric: bool,
+    min-text: string,
+    max-text: string,
+}
+
+export struct TradeListingRow {
+    price-text: string,
+    converted-text: string,
+    count-badge: string,
+    meta-text: string,
+    seller-text: string,
+    age-text: string,
+    status-label: string,
+    status-kind: int, // 0 = Online, 1 = AFK, 2 = Offline, 3 = InstantBuyout
+}
+
+component FilterPillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> emphasis: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 24px;
+    border-radius: 4px;
+    border-width: 1px;
+    background: !root.enabled
+        ? #1a1612
+        : touch.pressed
+            ? #33291d
+            : touch.has-hover
+                ? (root.emphasis ? #364d2b : (root.active ? #3c301c : #2a231b))
+                : (root.emphasis ? #23381c : (root.active ? #2f2617 : #1b1713));
+    border-color: !root.enabled
+        ? #2c241b
+        : root.emphasis
+            ? #6fa84d
+            : (root.active ? #c8a85c : #3d3224);
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: !root.enabled
+                ? #6b604e
+                : root.emphasis
+                    ? #c6f0a8
+                    : (root.active ? #f2dfb0 : #c7ba9f);
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component NudgeButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 18px;
+    height: 20px;
+    border-radius: 3px;
+    border-width: 1px;
+    background: !root.enabled
+        ? #16130f
+        : touch.pressed
+            ? #382e21
+            : (touch.has-hover ? #2b2319 : #1f1a14);
+    border-color: root.enabled ? #473a28 : #292219;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Text {
+        text: root.label;
+        color: root.enabled ? #e8d9b5 : #635847;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
 }
 
 component StatusPill inherits Rectangle {
@@ -144,11 +245,11 @@ export component AppWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    width: 580px;
-    height: 600px;
+    width: 640px;
+    height: 740px;
 
     in property <string> app-version: "0.1.0";
-    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Item Inspector
+    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Price Check
     in property <bool> click-through: false;
     in property <bool> follow-game-focus: true;
 
@@ -178,7 +279,7 @@ export component AppWindow inherits Window {
     in property <string> config-path-text: "%LOCALAPPDATA%\\PoQoL\\config.toml";
     in property <string> config-warning-text: "";
 
-    // Stage 2 Item Inspector properties
+    // Stage 2 & Stage 3 Price-Check properties
     in property <bool> has-parsed-item: false;
     in property <string> capture-status-text: "Hover an item in PoE 2 and press Ctrl+D, or click Parse Clipboard.";
     in property <bool> capture-has-error: false;
@@ -189,7 +290,40 @@ export component AppWindow inherits Window {
     in property <string> item-stats-line: "";
     in property <string> item-flags-line: "";
     in property <string> item-affix-summary: "";
-    in property <[ParsedModRow]> parsed-mods: [];
+
+    in property <string> league-text: "Standard";
+    in property <string> trade-data-status-text: "Trade2 dictionaries: loading...";
+    in property <string> ninja-status-text: "poe.ninja/poe2: syncing...";
+    in property <int> active-profile: 0; // 0=QuickPrice, 1=Exact, 2=Broad, 3=CraftingBase
+
+    in property <bool> has-ninja-price: false;
+    in property <string> ninja-price-text: "";
+    in property <string> ninja-sub-text: "";
+
+    in property <bool> prop-base-visible: false;
+    in property <bool> prop-base-active: false;
+    in property <string> prop-base-label: "Base";
+
+    in property <bool> prop-ilvl-visible: false;
+    in property <bool> prop-ilvl-active: false;
+    in property <string> prop-ilvl-label: "iLvl";
+
+    in property <bool> prop-combat-visible: false;
+    in property <bool> prop-combat-active: false;
+    in property <string> prop-combat-label: "";
+
+    in property <bool> prop-corrupted-visible: false;
+    in property <bool> prop-corrupted-active: false;
+    in property <string> prop-corrupted-label: "Corrupted";
+
+    in property <bool> prop-online-active: true;
+
+    in property <[PriceModFilterRow]> mod-filters: [];
+    in property <bool> trade-loading: false;
+    in property <string> trade-summary-text: "TRADE LISTINGS";
+    in property <string> trade-status-text: "";
+    in property <string> trade-error-text: "";
+    in property <[TradeListingRow]> trade-listings: [];
 
     callback drag-window-requested();
     callback toggle-click-through-requested();
@@ -197,6 +331,15 @@ export component AppWindow inherits Window {
     callback open-config-dir-requested();
     callback refresh-diagnostics-requested();
     callback parse-clipboard-requested();
+    callback cycle-league-requested();
+    callback select-profile-requested(int);
+    callback toggle-prop-filter-requested(string);
+    callback toggle-mod-filter-requested(int);
+    callback nudge-mod-min-requested(int, int);
+    callback edit-mod-min-requested(int, string);
+    callback edit-mod-max-requested(int, string);
+    callback search-trade-requested();
+    callback open-trade-browser-requested();
     callback hide-requested();
     callback quit-requested();
 
@@ -306,7 +449,7 @@ export component AppWindow inherits Window {
                     }
 
                     TabButton {
-                        label: root.has-parsed-item ? "Item Inspector •" : "Item Inspector";
+                        label: root.has-parsed-item ? "Price Check •" : "Price Check";
                         selected: root.active-tab == 1;
                         clicked => {
                             root.active-tab = 1;
@@ -314,11 +457,22 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.active-tab == 1: ActionButton {
-                    label: "Parse Clipboard";
-                    active: true;
-                    clicked => {
-                        root.parse-clipboard-requested();
+                if root.active-tab == 1: HorizontalLayout {
+                    spacing: 6px;
+
+                    ActionButton {
+                        label: "League: " + root.league-text;
+                        clicked => {
+                            root.cycle-league-requested();
+                        }
+                    }
+
+                    ActionButton {
+                        label: "Parse Clipboard";
+                        active: true;
+                        clicked => {
+                            root.parse-clipboard-requested();
+                        }
                     }
                 }
             }
@@ -535,25 +689,54 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                SectionCard {
+                    heading: "TRADE API & POE.NINJA";
+
+                    Text {
+                        text: "Active League: " + root.league-text;
+                        color: #f2dfb0;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.trade-data-status-text;
+                        color: #c9bea8;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.ninja-status-text;
+                        color: #8ce0ad;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
                 Rectangle {
                     vertical-stretch: 1;
                 }
             }
 
-            // TAB 1: ITEM INSPECTOR (Stage 2)
+            // TAB 1: PRICE CHECK (Stage 3)
             if root.active-tab == 1: VerticalLayout {
-                spacing: 8px;
+                spacing: 6px;
                 vertical-stretch: 1;
 
                 Rectangle {
-                    min-height: 28px;
+                    min-height: 26px;
                     border-radius: 5px;
                     border-width: 1px;
                     background: root.capture-has-error ? #361717ee : #1b1713d9;
                     border-color: root.capture-has-error ? #9e3d3d : #332a1e;
 
                     HorizontalLayout {
-                        padding: 7px;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 5px;
+                        padding-bottom: 5px;
 
                         Text {
                             text: root.capture-status-text;
@@ -566,10 +749,10 @@ export component AppWindow inherits Window {
                 }
 
                 if root.has-parsed-item: VerticalLayout {
-                    spacing: 8px;
+                    spacing: 6px;
                     vertical-stretch: 1;
 
-                    // Item header card
+                    // Compact Item header card
                     Rectangle {
                         border-radius: 6px;
                         border-width: 1px;
@@ -577,22 +760,28 @@ export component AppWindow inherits Window {
                         background: #1b1713ee;
 
                         VerticalLayout {
-                            padding: 10px;
-                            spacing: 4px;
+                            padding: 8px;
+                            spacing: 3px;
 
-                            Text {
-                                text: root.item-title;
-                                color: root.item-rarity-color;
-                                font-size: 15px;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: space-between;
 
-                            Text {
-                                text: root.item-subtitle;
-                                color: #b5a992;
-                                font-size: 11px;
-                                overflow: elide;
+                                Text {
+                                    text: root.item-title;
+                                    color: root.item-rarity-color;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+
+                                if root.item-subtitle != "": Text {
+                                    text: root.item-subtitle;
+                                    color: #b5a992;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
                             }
 
                             if root.item-meta-line != "": Text {
@@ -605,7 +794,7 @@ export component AppWindow inherits Window {
                             if root.item-stats-line != "": Text {
                                 text: root.item-stats-line;
                                 color: #8ce0ad;
-                                font-size: 12px;
+                                font-size: 11px;
                                 font-weight: 600;
                                 wrap: word-wrap;
                             }
@@ -620,29 +809,218 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // Modifiers list card
-                    SectionCard {
-                        heading: root.item-affix-summary != "" ? ("MODIFIERS — " + root.item-affix-summary) : "MODIFIERS";
+                    // Instant poe.ninja valuation banner
+                    if root.has-ninja-price: Rectangle {
+                        min-height: 36px;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: #3d8b5e;
+                        background: #162b1fee;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 8px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                spacing: 1px;
+                                horizontal-stretch: 1;
+
+                                Text {
+                                    text: root.ninja-price-text;
+                                    color: #9df0be;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                }
+
+                                if root.ninja-sub-text != "": Text {
+                                    text: root.ninja-sub-text;
+                                    color: #82b596;
+                                    font-size: 10px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            StatusPill {
+                                label: "poe.ninja";
+                                active: true;
+                            }
+                        }
+                    }
+
+                    // Profile pills + Trade search actions
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            FilterPillButton {
+                                label: "Quick Price";
+                                active: root.active-profile == 0;
+                                clicked => {
+                                    root.select-profile-requested(0);
+                                }
+                            }
+
+                            FilterPillButton {
+                                label: "Exact";
+                                active: root.active-profile == 1;
+                                clicked => {
+                                    root.select-profile-requested(1);
+                                }
+                            }
+
+                            FilterPillButton {
+                                label: "Broad";
+                                active: root.active-profile == 2;
+                                clicked => {
+                                    root.select-profile-requested(2);
+                                }
+                            }
+
+                            FilterPillButton {
+                                label: "Crafting Base";
+                                active: root.active-profile == 3;
+                                clicked => {
+                                    root.select-profile-requested(3);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            FilterPillButton {
+                                label: root.trade-loading ? "Searching..." : "Search Trade";
+                                emphasis: true;
+                                enabled: !root.trade-loading;
+                                clicked => {
+                                    root.search-trade-requested();
+                                }
+                            }
+
+                            FilterPillButton {
+                                label: "Open in Browser";
+                                active: false;
+                                clicked => {
+                                    root.open-trade-browser-requested();
+                                }
+                            }
+                        }
+                    }
+
+                    // Toggleable property filter chips
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+
+                        if root.prop-base-visible: FilterPillButton {
+                            label: root.prop-base-label;
+                            active: root.prop-base-active;
+                            clicked => {
+                                root.toggle-prop-filter-requested("base");
+                            }
+                        }
+
+                        if root.prop-ilvl-visible: FilterPillButton {
+                            label: root.prop-ilvl-label;
+                            active: root.prop-ilvl-active;
+                            clicked => {
+                                root.toggle-prop-filter-requested("ilvl");
+                            }
+                        }
+
+                        if root.prop-combat-visible: FilterPillButton {
+                            label: root.prop-combat-label;
+                            active: root.prop-combat-active;
+                            clicked => {
+                                root.toggle-prop-filter-requested("combat");
+                            }
+                        }
+
+                        if root.prop-corrupted-visible: FilterPillButton {
+                            label: root.prop-corrupted-label;
+                            active: root.prop-corrupted-active;
+                            clicked => {
+                                root.toggle-prop-filter-requested("corrupted");
+                            }
+                        }
+
+                        FilterPillButton {
+                            label: root.prop-online-active ? "Status: Online" : "Status: Any";
+                            active: root.prop-online-active;
+                            clicked => {
+                                root.toggle-prop-filter-requested("online");
+                            }
+                        }
+                    }
+
+                    // Modifier Filters ListView
+                    if root.mod-filters.length > 0: SectionCard {
+                        heading: root.item-affix-summary != "" ? ("MODIFIER FILTERS — " + root.item-affix-summary) : "MODIFIER FILTERS";
+                        min-height: 120px;
                         vertical-stretch: 1;
 
                         ListView {
                             vertical-stretch: 1;
-                            for row in root.parsed-mods: Rectangle {
+
+                            for row in root.mod-filters: Rectangle {
                                 min-height: 36px;
                                 border-radius: 4px;
-                                background: #15120fee;
+                                background: row.enabled ? #1c1812ee : #13110eee;
                                 border-width: 1px;
-                                border-color: row.is-special ? #6e5727 : #292219;
+                                border-color: !row.can-filter
+                                    ? #241e18
+                                    : (row.enabled ? (row.is-special ? #c8a238 : #6e5727) : #2b241b);
 
                                 VerticalLayout {
-                                    padding: 6px;
+                                    padding: 5px;
                                     spacing: 2px;
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: 5px;
+
+                                        // Toggle checkbox
+                                        Rectangle {
+                                            width: 17px;
+                                            height: 17px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 3px;
+                                            border-width: 1px;
+                                            background: !row.can-filter
+                                                ? #171410
+                                                : (row.enabled ? #2d4d32 : #1e1913);
+                                            border-color: !row.can-filter
+                                                ? #2e261c
+                                                : (row.enabled ? #5eb870 : #4d3f2c);
+
+                                            TouchArea {
+                                                enabled: row.can-filter;
+                                                mouse-cursor: row.can-filter ? pointer : default;
+                                                clicked => {
+                                                    root.toggle-mod-filter-requested(row.index);
+                                                }
+                                            }
+
+                                            Text {
+                                                text: !row.can-filter ? "—" : (row.enabled ? "✓" : "");
+                                                color: row.can-filter ? #9cf0ad : #5e5342;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
 
                                         Rectangle {
                                             height: 17px;
+                                            y: (parent.height - self.height) / 2;
                                             border-radius: 3px;
                                             background: row.is-special ? #3b2d12 : #262018;
                                             border-width: 1px;
@@ -681,19 +1059,251 @@ export component AppWindow inherits Window {
 
                                         Text {
                                             text: row.text;
-                                            color: #ebe4d5;
-                                            font-size: 12px;
+                                            color: row.can-filter
+                                                ? (row.enabled ? #f2ece0 : #a89d8a)
+                                                : #7a6f5e;
+                                            font-size: 11.5px;
                                             wrap: word-wrap;
                                             horizontal-stretch: 1;
                                             vertical-alignment: center;
+                                        }
+
+                                        if row.can-filter && row.has-numeric: HorizontalLayout {
+                                            spacing: 3px;
+                                            padding-left: 4px;
+
+                                            NudgeButton {
+                                                label: "−";
+                                                clicked => {
+                                                    root.nudge-mod-min-requested(row.index, -1);
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                width: 44px;
+                                                height: 20px;
+                                                border-radius: 3px;
+                                                border-width: 1px;
+                                                border-color: min_input.has-focus ? #c8a85c : #3f3426;
+                                                background: #120f0c;
+
+                                                min_input := TextInput {
+                                                    text: row.min-text;
+                                                    color: #f2dfb0;
+                                                    font-size: 11px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                    single-line: true;
+                                                    edited => {
+                                                        root.edit-mod-min-requested(row.index, self.text);
+                                                    }
+                                                }
+
+                                                if min_input.text == "" && !min_input.has-focus: Text {
+                                                    text: "min";
+                                                    color: #5c5140;
+                                                    font-size: 10px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            NudgeButton {
+                                                label: "+";
+                                                clicked => {
+                                                    root.nudge-mod-min-requested(row.index, 1);
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                width: 44px;
+                                                height: 20px;
+                                                border-radius: 3px;
+                                                border-width: 1px;
+                                                border-color: max_input.has-focus ? #c8a85c : #3f3426;
+                                                background: #120f0c;
+
+                                                max_input := TextInput {
+                                                    text: row.max-text;
+                                                    color: #d7c7a4;
+                                                    font-size: 11px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                    single-line: true;
+                                                    edited => {
+                                                        root.edit-mod-max-requested(row.index, self.text);
+                                                    }
+                                                }
+
+                                                if max_input.text == "" && !max_input.has-focus: Text {
+                                                    text: "max";
+                                                    color: #5c5140;
+                                                    font-size: 10px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
                                         }
                                     }
 
                                     if row.meta-text != "": Text {
                                         text: row.meta-text;
-                                        color: #8f836e;
+                                        color: #8a7e69;
                                         font-size: 10px;
                                         overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Trade2 Listings SectionCard
+                    SectionCard {
+                        heading: root.trade-summary-text;
+                        min-height: 150px;
+                        vertical-stretch: 1;
+
+                        if root.trade-error-text != "": Rectangle {
+                            min-height: 26px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: #9e3d3d;
+                            background: #361717ee;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                padding-top: 5px;
+                                padding-bottom: 5px;
+
+                                Text {
+                                    text: root.trade-error-text;
+                                    color: #f5b3b3;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if root.trade-status-text != "" && root.trade-error-text == "": Text {
+                            text: root.trade-status-text;
+                            color: root.trade-loading ? #f2dfb0 : #9e9178;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+
+                        ListView {
+                            vertical-stretch: 1;
+
+                            for listing in root.trade-listings: Rectangle {
+                                min-height: 30px;
+                                border-radius: 4px;
+                                background: #15120fee;
+                                border-width: 1px;
+                                border-color: listing.status-kind == 3 ? #6b5322 : #292219;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    padding-top: 5px;
+                                    padding-bottom: 5px;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: listing.price-text;
+                                        color: #f5d88c;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        min-width: 96px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if listing.count-badge != "": Rectangle {
+                                        height: 17px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 3px;
+                                        background: #2c2419;
+                                        border-width: 1px;
+                                        border-color: #544530;
+
+                                        HorizontalLayout {
+                                            padding-left: 5px;
+                                            padding-right: 5px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: listing.count-badge;
+                                                color: #e6d3a5;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if listing.converted-text != "": Text {
+                                        text: listing.converted-text;
+                                        color: #9bb59e;
+                                        font-size: 10.5px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if listing.meta-text != "": Text {
+                                        text: listing.meta-text;
+                                        color: #a89c87;
+                                        font-size: 10.5px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: listing.seller-text;
+                                        color: #d7d0c3;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: listing.age-text;
+                                        color: #8f836e;
+                                        font-size: 10.5px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Rectangle {
+                                        height: 18px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 3px;
+                                        border-width: 1px;
+                                        background: listing.status-kind == 3
+                                            ? #382c12
+                                            : (listing.status-kind == 0
+                                                ? #183622
+                                                : (listing.status-kind == 1 ? #382a14 : #241f1a));
+                                        border-color: listing.status-kind == 3
+                                            ? #c8a238
+                                            : (listing.status-kind == 0
+                                                ? #3d8b5e
+                                                : (listing.status-kind == 1 ? #8c6a2b : #473d31));
+
+                                        HorizontalLayout {
+                                            padding-left: 5px;
+                                            padding-right: 5px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: listing.status-label;
+                                                color: listing.status-kind == 3
+                                                    ? #f7e199
+                                                    : (listing.status-kind == 0
+                                                        ? #8ce0ad
+                                                        : (listing.status-kind == 1 ? #f0c26e : #8c7f6b));
+                                                font-size: 9.5px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
                                     }
                                 }
                             }

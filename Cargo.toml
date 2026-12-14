@@ -17,9 +17,9 @@ repository = "https://github.com/MixailStormRage/POQOL"
 # Active workspace crates
 core-types = { path = "crates/core-types" }
 item-parser = { path = "crates/item-parser" }
+trade-client = { path = "crates/trade-client" }
 win-platform = { path = "crates/win-platform" }
 # Planned crate wiring (uncomment as each stage is connected in apps/poqol):
-# trade-client = { path = "crates/trade-client" }
 # regex-gen = { path = "crates/regex-gen" }
 # mod-db = { path = "crates/mod-db" }
 # log-watcher = { path = "crates/log-watcher" }
@@ -38,7 +38,7 @@ slint-build = "1.19.1"
 raw-window-handle = "0.6"
 
 # Networking, serialization, config & file watching
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
 reqwest = { version = "0.13", default-features = false, features = [
     "native-tls",
     "charset",
@@ -52,6 +52,9 @@ serde_json = "1.0"
 toml = "1.2"
 directories = "6.0"
 notify = "9.0"
+url = "2.5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+webbrowser = "1.2"
 
 # Windows platform integration
 windows = { version = "0.101", features = [

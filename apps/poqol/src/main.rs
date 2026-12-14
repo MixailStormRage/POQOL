@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
-mod inspector;
 mod logging;
+mod price_check;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -11,14 +11,18 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use core_types::AppConfig;
-use inspector::InspectorView;
+use core_types::{AppConfig, Locale, SearchProfile, TradeSearchOutcome};
 use item_parser::parse_item;
+use price_check::PriceCheckSession;
 use raw_window_handle::HasWindowHandle;
+use serde_json::json;
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{CloseRequestResponse, ComponentHandle, Weak};
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
+use trade_client::TradeClient;
+use trade_client::data_cache::TradeDictionaries;
+use trade_client::query_builder::build_browser_trade_url;
 use win_platform::Hwnd;
 use win_platform::clipboard::{ClipboardCaptureConfig, capture_item_text, read_clipboard_text};
 use win_platform::elevation::{ElevationReport, inspect_elevation};
@@ -39,7 +43,7 @@ mod ui {
     slint::include_modules!();
 }
 
-use ui::AppWindow;
+pub use ui::{AppWindow, PriceModFilterRow, TradeListingRow};
 
 thread_local! {
     static MAIN_TRAY: RefCell<Option<OverlayTray>> = const { RefCell::new(None) };
@@ -53,6 +57,33 @@ enum AppCommand {
     ToggleFollowFocus,
     CaptureItem,
     ParseClipboard,
+    ItemParsed {
+        item: Box<core_types::Item>,
+        source_label: String,
+        ensure_visible: bool,
+    },
+    CycleLeague,
+    SelectProfile(i32),
+    TogglePropFilter(String),
+    ToggleModFilter(i32),
+    NudgeModMin(i32, i32),
+    EditModMin(i32, String),
+    EditModMax(i32, String),
+    SearchTrade,
+    OpenTradeBrowser,
+    DictionariesLoaded {
+        locale: Locale,
+        summary: String,
+        ensure_active_session_updated: bool,
+    },
+    NinjaRefreshed {
+        league: String,
+        summary: String,
+    },
+    TradeSearchFinished {
+        generation: u64,
+        result: Result<TradeSearchOutcome, String>,
+    },
     OpenConfigDir,
     RefreshDiagnostics,
     Quit,
@@ -95,6 +126,11 @@ struct OrchestratorState {
     click_through: bool,
     last_focus_state: Option<FocusGateState>,
     capturing: Arc<AtomicBool>,
+    trade_client: Arc<TradeClient>,
+    active_league: Arc<std::sync::RwLock<String>>,
+    trade_data_status: String,
+    ninja_status: String,
+    session: Option<PriceCheckSession>,
 }
 
 fn configure_slint_backend() -> anyhow::Result<()> {
@@ -279,7 +315,7 @@ fn push_diagnostics_to_ui(
     });
 }
 
-fn push_inspector_error(weak_window: &Weak<AppWindow>, message: String) {
+fn push_parsed_error(weak_window: &Weak<AppWindow>, message: String) {
     let weak = weak_window.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = weak.upgrade() {
@@ -290,22 +326,127 @@ fn push_inspector_error(weak_window: &Weak<AppWindow>, message: String) {
     });
 }
 
-fn push_parsed_item_to_ui(
+fn push_trade_status_to_ui(
+    weak_window: &Weak<AppWindow>,
+    league: String,
+    trade_data_status: String,
+    ninja_status: String,
+) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            win.set_league_text(league.into());
+            win.set_trade_data_status_text(trade_data_status.into());
+            win.set_ninja_status_text(ninja_status.into());
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_session_to_ui(
     weak_window: &Weak<AppWindow>,
     shared_handle: &Arc<SharedOverlayHandle>,
-    view: InspectorView,
+    session: &PriceCheckSession,
+    dicts: &Arc<TradeDictionaries>,
     ensure_visible: bool,
     click_through: bool,
+    update_mod_model: bool,
+    switch_to_price_tab: bool,
 ) {
     let weak = weak_window.clone();
     let handle = Arc::clone(shared_handle);
+    let session_clone = session.clone();
+    let dicts_clone = Arc::clone(dicts);
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = weak.upgrade() {
-            view.apply_to(&win);
+            session_clone.apply_to(&win, &dicts_clone, update_mod_model);
             if ensure_visible {
                 set_window_visibility_on_ui(&win, &handle, true, click_through);
             }
+            if switch_to_price_tab {
+                win.set_active_tab(1);
+            }
         }
+    });
+}
+
+fn trigger_trade_search(
+    session: &mut PriceCheckSession,
+    trade_client: &Arc<TradeClient>,
+    cmd_tx: &mpsc::UnboundedSender<AppCommand>,
+) {
+    session.search_generation = session.search_generation.wrapping_add(1);
+    session.trade_loading = true;
+    session.trade_error = None;
+    session.trade_status = "Searching Trade2 API...".to_owned();
+
+    let generation = session.search_generation;
+    let client = Arc::clone(trade_client);
+    let locale = session.item.locale;
+    let league = session.filters.league.clone();
+    let query_json = session.last_query_json.clone();
+    let tx = cmd_tx.clone();
+
+    tokio::spawn(async move {
+        let result = client
+            .search_and_fetch(locale, &league, &query_json, 20)
+            .await
+            .map_err(|err| err.to_string());
+        let _ = tx.send(AppCommand::TradeSearchFinished { generation, result });
+    });
+}
+
+fn spawn_dictionary_load(
+    trade_client: &Arc<TradeClient>,
+    locale: Locale,
+    cmd_tx: &mpsc::UnboundedSender<AppCommand>,
+    update_session: bool,
+) {
+    let client = Arc::clone(trade_client);
+    let tx = cmd_tx.clone();
+    tokio::spawn(async move {
+        let summary = match client.load_dictionaries(locale).await {
+            Ok(dicts) => {
+                format!(
+                    "Dictionaries ({}): {} leagues, {} stats",
+                    locale.code().to_uppercase(),
+                    dicts.leagues.len(),
+                    dicts.total_stat_count()
+                )
+            }
+            Err(err) => {
+                warn!(error = %err, ?locale, "Failed to load Trade2 dictionaries");
+                format!(
+                    "Dictionaries ({}): offline/error ({err})",
+                    locale.code().to_uppercase()
+                )
+            }
+        };
+        let _ = tx.send(AppCommand::DictionariesLoaded {
+            locale,
+            summary,
+            ensure_active_session_updated: update_session,
+        });
+    });
+}
+
+fn spawn_ninja_refresh_once(
+    trade_client: &Arc<TradeClient>,
+    league: String,
+    force: bool,
+    cmd_tx: &mpsc::UnboundedSender<AppCommand>,
+) {
+    let client = Arc::clone(trade_client);
+    let tx = cmd_tx.clone();
+    tokio::spawn(async move {
+        let summary = match client.refresh_ninja(&league, force).await {
+            Ok(count) => format!("poe.ninja ({league}): {count} items priced"),
+            Err(err) => {
+                warn!(error = %err, %league, "poe.ninja refresh failed");
+                format!("poe.ninja ({league}): unavailable ({err})")
+            }
+        };
+        let _ = tx.send(AppCommand::NinjaRefreshed { league, summary });
     });
 }
 
@@ -326,11 +467,49 @@ fn format_hotkey_status(
 }
 
 async fn run_orchestrator(
+    cmd_tx: mpsc::UnboundedSender<AppCommand>,
     mut rx: mpsc::UnboundedReceiver<AppCommand>,
     weak_window: Weak<AppWindow>,
     shared_handle: Arc<SharedOverlayHandle>,
     mut state: OrchestratorState,
 ) {
+    // Initial background sync: Trade2 static/stats dictionaries + periodic poe.ninja/poe2 snapshot.
+    spawn_dictionary_load(&state.trade_client, state.config.locale, &cmd_tx, false);
+    {
+        let client = Arc::clone(&state.trade_client);
+        let active_league = Arc::clone(&state.active_league);
+        let tx = cmd_tx.clone();
+        tokio::spawn(async move {
+            loop {
+                let league = active_league
+                    .read()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| "Standard".to_owned());
+
+                let (ok_non_empty, summary) = match client.refresh_ninja(&league, false).await {
+                    Ok(count) if count > 0 => {
+                        (true, format!("poe.ninja ({league}): {count} items priced"))
+                    }
+                    Ok(_) => (
+                        false,
+                        format!("poe.ninja ({league}): 0 items returned, retrying soon"),
+                    ),
+                    Err(err) => {
+                        warn!(error = %err, %league, "Periodic poe.ninja refresh failed");
+                        (
+                            false,
+                            format!("poe.ninja ({league}): syncing failed ({err})"),
+                        )
+                    }
+                };
+                let _ = tx.send(AppCommand::NinjaRefreshed { league, summary });
+
+                let sleep_secs = if ok_non_empty { 30 * 60 } else { 30 };
+                tokio::time::sleep(Duration::from_secs(sleep_secs)).await;
+            }
+        });
+    }
+
     let mut poll = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_millis(250),
         Duration::from_millis(250),
@@ -424,8 +603,7 @@ async fn run_orchestrator(
                         let in_game = focus.game_running && focus.state.allows_overlay();
                         let capturing_flag = Arc::clone(&state.capturing);
                         let weak = weak_window.clone();
-                        let handle = Arc::clone(&shared_handle);
-                        let click_through = state.click_through;
+                        let tx = cmd_tx.clone();
 
                         state.user_visible = true;
                         state.suppressed_by_focus = false;
@@ -466,30 +644,20 @@ async fn run_orchestrator(
                             match res {
                                 Ok(Ok((raw, source_label))) => match parse_item(&raw) {
                                     Ok(item) => {
-                                        info!(
-                                            base_type = %item.base_type,
-                                            rarity = ?item.rarity,
-                                            category = ?item.category,
-                                            mods = item.mods.len(),
-                                            advanced = item.has_advanced_mod_desc,
-                                            "Parsed PoE 2 item"
-                                        );
-                                        let status = format!(
-                                            "{source_label} • {} • {} mods",
-                                            item.locale.code().to_uppercase(),
-                                            item.mods.len()
-                                        );
-                                        let view = InspectorView::from_item(&item, status);
-                                        push_parsed_item_to_ui(&weak, &handle, view, true, click_through);
+                                        let _ = tx.send(AppCommand::ItemParsed {
+                                            item: Box::new(item),
+                                            source_label,
+                                            ensure_visible: true,
+                                        });
                                     }
                                     Err(err) => {
                                         warn!(error = %err, "Failed to parse captured item text");
-                                        push_inspector_error(&weak, format!("Parse error: {err}"));
+                                        push_parsed_error(&weak, format!("Parse error: {err}"));
                                     }
                                 },
                                 Ok(Err(err)) => {
                                     warn!(error = %err, "Item clipboard capture failed");
-                                    push_inspector_error(&weak, format!("Capture failed: {err}"));
+                                    push_parsed_error(&weak, format!("Capture failed: {err}"));
                                 }
                                 Err(err) => {
                                     error!(error = %err, "Clipboard capture worker panicked");
@@ -499,33 +667,357 @@ async fn run_orchestrator(
                     }
                     AppCommand::ParseClipboard => {
                         let weak = weak_window.clone();
-                        let handle = Arc::clone(&shared_handle);
-                        let click_through = state.click_through;
+                        let tx = cmd_tx.clone();
                         tokio::spawn(async move {
                             let read = tokio::task::spawn_blocking(read_clipboard_text).await;
                             match read {
                                 Ok(Ok(raw)) => match parse_item(&raw) {
                                     Ok(item) => {
-                                        let status = format!(
-                                            "Parsed from clipboard • {} • {} mods",
-                                            item.locale.code().to_uppercase(),
-                                            item.mods.len()
-                                        );
-                                        let view = InspectorView::from_item(&item, status);
-                                        push_parsed_item_to_ui(&weak, &handle, view, false, click_through);
+                                        let _ = tx.send(AppCommand::ItemParsed {
+                                            item: Box::new(item),
+                                            source_label: "Parsed from clipboard".to_owned(),
+                                            ensure_visible: false,
+                                        });
                                     }
                                     Err(err) => {
-                                        push_inspector_error(&weak, format!("Clipboard is not a PoE 2 item: {err}"));
+                                        push_parsed_error(
+                                            &weak,
+                                            format!("Clipboard is not a PoE 2 item: {err}"),
+                                        );
                                     }
                                 },
                                 Ok(Err(err)) => {
-                                    push_inspector_error(&weak, format!("Clipboard read error: {err}"));
+                                    push_parsed_error(&weak, format!("Clipboard read error: {err}"));
                                 }
                                 Err(err) => {
                                     error!(error = %err, "Clipboard read worker panicked");
                                 }
                             }
                         });
+                    }
+                    AppCommand::ItemParsed {
+                        item,
+                        source_label,
+                        ensure_visible,
+                    } => {
+                        info!(
+                            base_type = %item.base_type,
+                            rarity = ?item.rarity,
+                            category = ?item.category,
+                            locale = ?item.locale,
+                            mods = item.mods.len(),
+                            advanced = item.has_advanced_mod_desc,
+                            source = %source_label,
+                            "Parsed PoE 2 item"
+                        );
+
+                        let dicts = state.trade_client.dictionaries_cached(item.locale);
+                        if dicts.total_stat_count() == 0 {
+                            spawn_dictionary_load(&state.trade_client, item.locale, &cmd_tx, true);
+                        }
+                        let ninja = state.trade_client.ninja_snapshot();
+                        let mut session = PriceCheckSession::new_from_item(
+                            *item,
+                            &state.config.league,
+                            &dicts,
+                            &ninja,
+                        );
+                        if session.should_auto_search_trade() {
+                            trigger_trade_search(&mut session, &state.trade_client, &cmd_tx);
+                        }
+                        push_session_to_ui(
+                            &weak_window,
+                            &shared_handle,
+                            &session,
+                            &dicts,
+                            ensure_visible,
+                            state.click_through,
+                            true,
+                            true,
+                        );
+                        state.session = Some(session);
+                    }
+                    AppCommand::CycleLeague => {
+                        let dicts = state.trade_client.dictionaries_cached(state.config.locale);
+                        let mut leagues: Vec<String> =
+                            dicts.leagues.iter().map(|l| l.id.clone()).collect();
+                        if leagues.is_empty() {
+                            leagues.push("Standard".to_owned());
+                        }
+                        let next_league = match leagues
+                            .iter()
+                            .position(|l| l == &state.config.league)
+                        {
+                            Some(idx) => leagues[(idx + 1) % leagues.len()].clone(),
+                            None => leagues[0].clone(),
+                        };
+
+                        if next_league != state.config.league {
+                            state.config.league = next_league.clone();
+                            if let Ok(mut guard) = state.active_league.write() {
+                                *guard = next_league.clone();
+                            }
+                            if let Err(err) = config::save_at(&state.config_path, &state.config) {
+                                warn!(error = %err, "Failed to persist selected league");
+                            }
+                            state.ninja_status =
+                                format!("poe.ninja ({next_league}): refreshing...");
+                            push_trade_status_to_ui(
+                                &weak_window,
+                                next_league.clone(),
+                                state.trade_data_status.clone(),
+                                state.ninja_status.clone(),
+                            );
+                            let ninja = state.trade_client.ninja_snapshot();
+                            if let Some(ref mut session) = state.session {
+                                session.set_league(&next_league, &dicts, &ninja);
+                                push_session_to_ui(
+                                    &weak_window,
+                                    &shared_handle,
+                                    session,
+                                    &dicts,
+                                    false,
+                                    state.click_through,
+                                    false,
+                                    false,
+                                );
+                            }
+                            spawn_ninja_refresh_once(
+                                &state.trade_client,
+                                next_league,
+                                true,
+                                &cmd_tx,
+                            );
+                        }
+                    }
+                    AppCommand::SelectProfile(index) => {
+                        if let Some(ref mut session) = state.session {
+                            let profile = SearchProfile::from_index(index);
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            session.switch_profile(profile, &dicts);
+                            session.trade_error = None;
+                            session.trade_status = format!(
+                                "Switched preset to {}. Click Search Trade to run.",
+                                profile.label()
+                            );
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                true,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::TogglePropFilter(key) => {
+                        if let Some(ref mut session) = state.session
+                            && session.toggle_prop(&key)
+                        {
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::ToggleModFilter(idx) => {
+                        if let Some(ref mut session) = state.session
+                            && let Ok(index) = usize::try_from(idx)
+                            && session.toggle_mod(index)
+                        {
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                true,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::NudgeModMin(idx, delta) => {
+                        if let Some(ref mut session) = state.session
+                            && let Ok(index) = usize::try_from(idx)
+                            && session.nudge_mod_min(index, delta)
+                        {
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                true,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::EditModMin(idx, text) => {
+                        if let Some(ref mut session) = state.session
+                            && let Ok(index) = usize::try_from(idx)
+                        {
+                            session.set_mod_min_text(index, &text);
+                        }
+                    }
+                    AppCommand::EditModMax(idx, text) => {
+                        if let Some(ref mut session) = state.session
+                            && let Ok(index) = usize::try_from(idx)
+                        {
+                            session.set_mod_max_text(index, &text);
+                        }
+                    }
+                    AppCommand::SearchTrade => {
+                        if let Some(ref mut session) = state.session {
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            trigger_trade_search(session, &state.trade_client, &cmd_tx);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::OpenTradeBrowser => {
+                        let url = if let Some(ref session) = state.session {
+                            session.browser_url()
+                        } else {
+                            build_browser_trade_url(
+                                state.config.locale,
+                                &state.config.league,
+                                None,
+                                &json!({}),
+                            )
+                        };
+                        if let Err(err) = webbrowser::open(&url) {
+                            warn!(error = %err, %url, "Failed to open Trade2 URL in browser");
+                            if let Some(ref mut session) = state.session {
+                                let dicts =
+                                    state.trade_client.dictionaries_cached(session.item.locale);
+                                session.trade_error =
+                                    Some(format!("Failed to launch browser: {err}"));
+                                push_session_to_ui(
+                                    &weak_window,
+                                    &shared_handle,
+                                    session,
+                                    &dicts,
+                                    false,
+                                    state.click_through,
+                                    false,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    AppCommand::DictionariesLoaded {
+                        locale,
+                        summary,
+                        ensure_active_session_updated,
+                    } => {
+                        state.trade_data_status = summary;
+                        push_trade_status_to_ui(
+                            &weak_window,
+                            state.config.league.clone(),
+                            state.trade_data_status.clone(),
+                            state.ninja_status.clone(),
+                        );
+                        if ensure_active_session_updated
+                            && let Some(ref mut session) = state.session
+                            && session.item.locale == locale
+                            && !session.trade_loading
+                            && session.last_outcome.is_none()
+                            && session.stat_filters.iter().any(|sf| sf.stat_id.is_none())
+                        {
+                            let dicts = state.trade_client.dictionaries_cached(locale);
+                            session.switch_profile(session.filters.profile, &dicts);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                true,
+                                false,
+                            );
+                        }
+                    }
+                    AppCommand::NinjaRefreshed { league, summary } => {
+                        if league == state.config.league {
+                            state.ninja_status = summary;
+                            push_trade_status_to_ui(
+                                &weak_window,
+                                state.config.league.clone(),
+                                state.trade_data_status.clone(),
+                                state.ninja_status.clone(),
+                            );
+                            if let Some(ref mut session) = state.session {
+                                let dicts =
+                                    state.trade_client.dictionaries_cached(session.item.locale);
+                                let ninja = state.trade_client.ninja_snapshot();
+                                session.ninja_price = ninja.lookup_item(&session.item, &dicts);
+                                push_session_to_ui(
+                                    &weak_window,
+                                    &shared_handle,
+                                    session,
+                                    &dicts,
+                                    false,
+                                    state.click_through,
+                                    false,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    AppCommand::TradeSearchFinished { generation, result } => {
+                        if let Some(ref mut session) = state.session
+                            && session.search_generation == generation
+                        {
+                            session.trade_loading = false;
+                            match result {
+                                Ok(outcome) => {
+                                    session.trade_error = None;
+                                    session.trade_status = if outcome.total == 0 {
+                                        "No matching listings found. Try Broad profile or relax a modifier filter.".to_owned()
+                                    } else {
+                                        String::new()
+                                    };
+                                    session.last_outcome = Some(outcome);
+                                }
+                                Err(err_msg) => {
+                                    session.trade_error = Some(err_msg);
+                                    session.trade_status.clear();
+                                }
+                            }
+                            let dicts = state.trade_client.dictionaries_cached(session.item.locale);
+                            push_session_to_ui(
+                                &weak_window,
+                                &shared_handle,
+                                session,
+                                &dicts,
+                                false,
+                                state.click_through,
+                                false,
+                                false,
+                            );
+                        }
                     }
                     AppCommand::OpenConfigDir => {
                         if let Err(err) = config::open_config_dir(&state.config_path) {
@@ -724,6 +1216,9 @@ fn main() -> anyhow::Result<()> {
     );
     window.set_config_path_text(loaded.path.display().to_string().into());
     window.set_config_warning_text(loaded.warning.clone().unwrap_or_default().into());
+    window.set_league_text(loaded.config.league.clone().into());
+    window.set_trade_data_status_text("Trade2 dictionaries: loading...".into());
+    window.set_ninja_status_text("poe.ninja/poe2: syncing...".into());
 
     // Wire Slint UI callbacks.
     {
@@ -766,6 +1261,60 @@ fn main() -> anyhow::Result<()> {
         let tx = cmd_tx.clone();
         window.on_parse_clipboard_requested(move || {
             let _ = tx.send(AppCommand::ParseClipboard);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_cycle_league_requested(move || {
+            let _ = tx.send(AppCommand::CycleLeague);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_select_profile_requested(move |idx| {
+            let _ = tx.send(AppCommand::SelectProfile(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_toggle_prop_filter_requested(move |key| {
+            let _ = tx.send(AppCommand::TogglePropFilter(key.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_toggle_mod_filter_requested(move |idx| {
+            let _ = tx.send(AppCommand::ToggleModFilter(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_nudge_mod_min_requested(move |idx, delta| {
+            let _ = tx.send(AppCommand::NudgeModMin(idx, delta));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_edit_mod_min_requested(move |idx, text| {
+            let _ = tx.send(AppCommand::EditModMin(idx, text.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_edit_mod_max_requested(move |idx, text| {
+            let _ = tx.send(AppCommand::EditModMax(idx, text.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_search_trade_requested(move || {
+            let _ = tx.send(AppCommand::SearchTrade);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_open_trade_browser_requested(move || {
+            let _ = tx.send(AppCommand::OpenTradeBrowser);
         });
     }
     {
@@ -813,6 +1362,15 @@ fn main() -> anyhow::Result<()> {
         .build()
         .context("failed to build tokio runtime")?;
 
+    let cache_dir = config::app_data_dir().join("cache");
+    let user_agent = format!(
+        "PoQoL/{} (https://github.com/MixailStormRage/POQOL)",
+        env!("CARGO_PKG_VERSION")
+    );
+    let trade_client =
+        Arc::new(TradeClient::new(cache_dir, user_agent).context("failed to build TradeClient")?);
+    let active_league = Arc::new(std::sync::RwLock::new(loaded.config.league.clone()));
+
     let initial_visible = loaded.config.overlay.show_on_startup;
     let initial_click_through = loaded.config.overlay.click_through_on_start;
     let orchestrator_state = OrchestratorState {
@@ -824,9 +1382,15 @@ fn main() -> anyhow::Result<()> {
         click_through: initial_click_through,
         last_focus_state: None,
         capturing: Arc::new(AtomicBool::new(false)),
+        trade_client,
+        active_league,
+        trade_data_status: "Trade2 dictionaries: loading...".to_owned(),
+        ninja_status: "poe.ninja/poe2: syncing...".to_owned(),
+        session: None,
     };
 
     let orchestrator_handle = runtime.spawn(run_orchestrator(
+        cmd_tx.clone(),
         cmd_rx,
         window.as_weak(),
         Arc::clone(&shared_handle),

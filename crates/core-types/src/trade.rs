@@ -1,11 +1,231 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ModKind;
+
+/// Price-check query preset profile controlling how filters and modifiers are preselected.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SearchProfile {
+    #[default]
+    QuickPrice,
+    Exact,
+    Broad,
+    CraftingBase,
+}
+
+impl SearchProfile {
+    /// Returns a human-readable profile name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::QuickPrice => "Quick Price",
+            Self::Exact => "Exact",
+            Self::Broad => "Broad",
+            Self::CraftingBase => "Crafting Base",
+        }
+    }
+
+    /// Converts a zero-based UI index into a [`SearchProfile`].
+    #[must_use]
+    pub const fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Exact,
+            2 => Self::Broad,
+            3 => Self::CraftingBase,
+            _ => Self::QuickPrice,
+        }
+    }
+
+    /// Converts this [`SearchProfile`] into a zero-based UI index.
+    #[must_use]
+    pub const fn to_index(self) -> i32 {
+        match self {
+            Self::QuickPrice => 0,
+            Self::Exact => 1,
+            Self::Broad => 2,
+            Self::CraftingBase => 3,
+        }
+    }
+}
+
+/// Seller / trade listing availability state.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ListingStatus {
+    #[default]
+    Online,
+    Afk,
+    Offline,
+    InstantBuyout,
+}
+
 /// Single listing returned by the PoE 2 Trade API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PriceListing {
     pub id: String,
     pub price_amount: f64,
     pub price_currency: String,
+    pub normalized_divine: Option<f64>,
+    pub normalized_exalted: Option<f64>,
     pub seller_account: String,
+    pub seller_ign: String,
+    pub status: ListingStatus,
     pub indexed_at: String,
+    pub relative_time: String,
+    pub item_level: Option<u32>,
+    pub quality: Option<u32>,
+    pub corrupted: bool,
+    pub stack_size: Option<u32>,
+    pub listed_count: u32,
+}
+
+/// Instant economy valuation loaded from `poe.ninja/poe2`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NinjaPrice {
+    pub name: String,
+    pub category: String,
+    pub divine_value: f64,
+    pub exalted_value: f64,
+    pub chaos_value: Option<f64>,
+    pub primary_currency: String,
+    pub has_market_data: bool,
+}
+
+impl NinjaPrice {
+    /// Formats the instant `poe.ninja` price in Divine Orbs (>= 0.5 div) or Exalted Orbs.
+    #[must_use]
+    pub fn formatted_price(&self) -> String {
+        if !self.has_market_data {
+            return "No market data".to_owned();
+        }
+        if self.divine_value >= 0.5 {
+            if self.exalted_value >= 0.1 {
+                format!(
+                    "{:.2} div (~{:.1} ex)",
+                    self.divine_value, self.exalted_value
+                )
+            } else {
+                format!("{:.2} div", self.divine_value)
+            }
+        } else if self.exalted_value >= 0.05 {
+            format!("{:.1} ex", self.exalted_value)
+        } else if let Some(chaos) = self.chaos_value
+            && chaos > 0.0
+        {
+            format!("{chaos:.1} chaos")
+        } else {
+            format!("{:.2} ex", self.exalted_value)
+        }
+    }
+}
+
+/// Single parsed modifier mapped (if known) to a Trade2 API stat filter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedStatFilter {
+    pub mod_index: usize,
+    pub stat_id: Option<String>,
+    pub option_id: Option<u32>,
+    pub text: String,
+    pub kind: ModKind,
+    pub tier: Option<u32>,
+    pub enabled: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub rolled_value: Option<f64>,
+    pub roll_min: Option<f64>,
+    pub roll_max: Option<f64>,
+    pub is_local: bool,
+    pub badge: String,
+}
+
+/// Item-level, defence, DPS, and status filters constructed for a Trade2 API query.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemQueryFilters {
+    pub profile: SearchProfile,
+    pub league: String,
+    pub use_base_type: bool,
+    pub rarity_filter: Option<String>,
+    pub ilvl_min: Option<u32>,
+    pub ilvl_enabled: bool,
+    pub quality_min: Option<u32>,
+    pub quality_enabled: bool,
+    pub sockets_min: Option<u32>,
+    pub sockets_enabled: bool,
+    pub dps_min: Option<f64>,
+    pub dps_enabled: bool,
+    pub pdps_min: Option<f64>,
+    pub pdps_enabled: bool,
+    pub armour_min: Option<u32>,
+    pub armour_enabled: bool,
+    pub evasion_min: Option<u32>,
+    pub evasion_enabled: bool,
+    pub es_min: Option<u32>,
+    pub es_enabled: bool,
+    pub waystone_tier: Option<u32>,
+    pub waystone_tier_enabled: bool,
+    pub gem_level_min: Option<u32>,
+    pub gem_level_enabled: bool,
+    pub corrupted: Option<bool>,
+    pub corrupted_enabled: bool,
+    pub fractured: Option<bool>,
+    pub fractured_enabled: bool,
+    pub online_only: bool,
+}
+
+/// Complete response from executing a Trade2 `search` + `fetch` pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TradeSearchOutcome {
+    pub query_id: String,
+    pub total: u64,
+    pub listings: Vec<PriceListing>,
+    pub trade_url: String,
+    pub median_summary: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_profile_roundtrips_indices() {
+        for idx in 0..=3 {
+            let profile = SearchProfile::from_index(idx);
+            assert_eq!(profile.to_index(), idx);
+        }
+        assert_eq!(SearchProfile::from_index(99), SearchProfile::QuickPrice);
+    }
+
+    #[test]
+    fn ninja_price_formats_divine_and_exalted() {
+        let div = NinjaPrice {
+            name: "Headhunter".to_owned(),
+            category: "Unique".to_owned(),
+            divine_value: 12.5,
+            exalted_value: 250.0,
+            chaos_value: Some(600.0),
+            primary_currency: "divine".to_owned(),
+            has_market_data: true,
+        };
+        assert_eq!(div.formatted_price(), "12.50 div (~250.0 ex)");
+
+        let ex = NinjaPrice {
+            name: "Lesser Iron Rune".to_owned(),
+            category: "Runes".to_owned(),
+            divine_value: 0.05,
+            exalted_value: 3.2,
+            chaos_value: None,
+            primary_currency: "divine".to_owned(),
+            has_market_data: true,
+        };
+        assert_eq!(ex.formatted_price(), "3.2 ex");
+
+        let no_data = NinjaPrice {
+            name: "Unknown".to_owned(),
+            category: "Currency".to_owned(),
+            divine_value: 0.0,
+            exalted_value: 0.0,
+            chaos_value: None,
+            primary_currency: "divine".to_owned(),
+            has_market_data: false,
+        };
+        assert_eq!(no_data.formatted_price(), "No market data");
+    }
 }
