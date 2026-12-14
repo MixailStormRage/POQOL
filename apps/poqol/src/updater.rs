@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// Current release tag embedded into this build.
-pub const CURRENT_RELEASE_TAG: &str = "v0.1.0-stage6";
+pub const CURRENT_RELEASE_TAG: &str = "v1.0-beta";
 
 /// Public GitHub Releases web URL.
 pub const RELEASES_PAGE_URL: &str = "https://github.com/MixailStormRage/POQOL/releases";
@@ -46,9 +46,12 @@ pub struct UpdateCheckOutcome {
     pub summary: String,
 }
 
-/// Parses `"v0.1.0-stage6"` / `"v0.2.0"` into `(major, minor, patch, stage_prerelease)`.
+/// Parsed release tag components: `(major, minor, patch, prerelease_channel_and_number)`.
+pub type ReleaseVersion = (u32, u32, u32, Option<(u8, u32)>);
+
+/// Parses `"v0.1.0-stage6"`, `"v1.0-beta"`, or `"v1.0.0"` into `(major, minor, patch, prerelease)`.
 #[must_use]
-pub fn parse_release_version(tag: &str) -> Option<(u32, u32, u32, Option<u32>)> {
+pub fn parse_release_version(tag: &str) -> Option<ReleaseVersion> {
     let trimmed = tag.trim().trim_start_matches('v');
     let (core, pre) = match trimmed.split_once('-') {
         Some((c, p)) => (c, Some(p)),
@@ -58,36 +61,63 @@ pub fn parse_release_version(tag: &str) -> Option<(u32, u32, u32, Option<u32>)> 
     let mut nums = core.split('.');
     let major = nums.next()?.parse::<u32>().ok()?;
     let minor = nums.next()?.parse::<u32>().ok()?;
-    let patch = nums.next()?.parse::<u32>().ok()?;
+    let patch = match nums.next() {
+        Some(p) => p.parse::<u32>().ok()?,
+        None => 0,
+    };
+    if nums.next().is_some() {
+        return None;
+    }
 
-    let stage_num = pre.and_then(|p| {
+    let prerelease = pre.map(|p| {
+        let pre_lower = p.to_ascii_lowercase();
+        let channel = if pre_lower.starts_with("stage") {
+            0
+        } else if pre_lower.starts_with("alpha") {
+            1
+        } else if pre_lower.starts_with("beta") {
+            2
+        } else if pre_lower.starts_with("rc") {
+            3
+        } else {
+            0
+        };
         let digits: String = p.chars().filter(char::is_ascii_digit).collect();
-        digits.parse::<u32>().ok()
+        let sub_num = if digits.is_empty() {
+            0
+        } else {
+            digits.parse::<u32>().unwrap_or(0)
+        };
+        (channel, sub_num)
     });
 
-    Some((major, minor, patch, stage_num))
+    Some((major, minor, patch, prerelease))
+}
+
+fn cmp_release_version(a: &ReleaseVersion, b: &ReleaseVersion) -> std::cmp::Ordering {
+    match (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)) {
+        std::cmp::Ordering::Equal => match (a.3, b.3) {
+            // Stable release `None` is newer than any prerelease `Some(_)`.
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (Some(x), Some(y)) => x.cmp(&y),
+            (None, None) => std::cmp::Ordering::Equal,
+        },
+        other => other,
+    }
 }
 
 /// Returns `true` when `remote_tag` represents a strictly newer version than `current_tag`.
 #[must_use]
 pub fn is_newer_release(current_tag: &str, remote_tag: &str) -> bool {
-    let Some((cmaj, cmin, cpat, cstage)) = parse_release_version(current_tag) else {
+    let Some(current) = parse_release_version(current_tag) else {
         return false;
     };
-    let Some((rmaj, rmin, rpat, rstage)) = parse_release_version(remote_tag) else {
+    let Some(remote) = parse_release_version(remote_tag) else {
         return false;
     };
 
-    match (rmaj, rmin, rpat).cmp(&(cmaj, cmin, cpat)) {
-        std::cmp::Ordering::Greater => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => match (cstage, rstage) {
-            // Stable tag `v0.1.0` (None) is newer than any `v0.1.0-stageN` (Some)
-            (Some(_), None) => true,
-            (Some(c), Some(r)) => r > c,
-            _ => false,
-        },
-    }
+    cmp_release_version(&remote, &current) == std::cmp::Ordering::Greater
 }
 
 /// Parses GitHub Releases JSON payload and compares the newest non-draft release to `current_tag`.
@@ -104,14 +134,7 @@ pub fn evaluate_releases_json(
         .max_by(|a, b| {
             let va = parse_release_version(&a.tag_name).unwrap();
             let vb = parse_release_version(&b.tag_name).unwrap();
-            match (va.0, va.1, va.2).cmp(&(vb.0, vb.1, vb.2)) {
-                std::cmp::Ordering::Equal => match (va.3, vb.3) {
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (a_s, b_s) => a_s.cmp(&b_s),
-                },
-                other => other,
-            }
+            cmp_release_version(&va, &vb)
         });
 
     let Some(rel) = latest else {
@@ -241,27 +264,32 @@ mod tests {
         assert!(is_newer_release("v0.1.0-stage5", "v0.1.0-stage6"));
         assert!(is_newer_release("v0.1.0-stage6", "v0.1.0-stage7"));
         assert!(is_newer_release("v0.1.0-stage6", "v0.1.0"));
-        assert!(is_newer_release("v0.1.0-stage6", "v0.2.0"));
-        assert!(!is_newer_release("v0.1.0-stage6", "v0.1.0-stage6"));
-        assert!(!is_newer_release("v0.1.0-stage6", "v0.1.0-stage5"));
+        assert!(is_newer_release("v0.1.0-stage6", "v1.0-beta"));
+        assert!(is_newer_release("v1.0-beta", "v1.0-beta.2"));
+        assert!(is_newer_release("v1.0-beta", "v1.0-rc.1"));
+        assert!(is_newer_release("v1.0-beta", "v1.0"));
+        assert!(is_newer_release("v1.0-beta", "v1.0.0"));
+        assert!(is_newer_release("v1.0-beta", "v1.1.0"));
+        assert!(!is_newer_release("v1.0-beta", "v1.0-beta"));
+        assert!(!is_newer_release("v1.0-beta", "v0.1.0-stage6"));
     }
 
     #[test]
     fn evaluates_github_releases_json_payload() {
         let json = r#"[
           {
-            "tag_name": "v0.1.0-stage7",
-            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v0.1.0-stage7",
+            "tag_name": "v1.0-beta",
+            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0-beta",
             "draft": false,
             "assets": [
               {
-                "name": "poqol-v0.1.0-stage7-windows-x64.zip",
-                "browser_download_url": "https://example.invalid/stage7.zip",
+                "name": "poqol-v1.0-beta-windows-x64.zip",
+                "browser_download_url": "https://example.invalid/v1.0-beta.zip",
                 "size": 10485760
               },
               {
-                "name": "poqol-v0.1.0-stage7-windows-x64.zip.sha256",
-                "browser_download_url": "https://example.invalid/stage7.zip.sha256",
+                "name": "poqol-v1.0-beta-windows-x64.zip.sha256",
+                "browser_download_url": "https://example.invalid/v1.0-beta.zip.sha256",
                 "size": 100
               }
             ]
@@ -276,14 +304,18 @@ mod tests {
 
         let out = evaluate_releases_json(json, "v0.1.0-stage6").unwrap();
         assert!(out.has_update);
-        assert_eq!(out.latest_tag, "v0.1.0-stage7");
+        assert_eq!(out.latest_tag, "v1.0-beta");
         assert_eq!(
             out.asset_name.as_deref(),
-            Some("poqol-v0.1.0-stage7-windows-x64.zip")
+            Some("poqol-v1.0-beta-windows-x64.zip")
         );
         assert_eq!(
             out.asset_url.as_deref(),
-            Some("https://example.invalid/stage7.zip")
+            Some("https://example.invalid/v1.0-beta.zip")
         );
+
+        let same = evaluate_releases_json(json, "v1.0-beta").unwrap();
+        assert!(!same.has_update);
+        assert_eq!(same.latest_tag, "v1.0-beta");
     }
 }

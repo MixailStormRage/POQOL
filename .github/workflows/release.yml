@@ -53,6 +53,7 @@ jobs:
           $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zipName" | Out-File -FilePath "dist/$zipName.sha256" -Encoding ascii -NoNewline
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "RELEASE_NAME=$($tag.TrimStart('v'))" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -64,6 +65,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ env.RELEASE_NAME }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
