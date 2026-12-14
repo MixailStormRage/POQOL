@@ -17,10 +17,10 @@ repository = "https://github.com/MixailStormRage/POQOL"
 # Active workspace crates
 core-types = { path = "crates/core-types" }
 item-parser = { path = "crates/item-parser" }
+regex-gen = { path = "crates/regex-gen" }
 trade-client = { path = "crates/trade-client" }
 win-platform = { path = "crates/win-platform" }
 # Planned crate wiring (uncomment as each stage is connected in apps/poqol):
-# regex-gen = { path = "crates/regex-gen" }
 # mod-db = { path = "crates/mod-db" }
 # log-watcher = { path = "crates/log-watcher" }
 
@@ -74,6 +74,7 @@ winresource = "0.1"
 
 # Parsing
 winnow = "1.0"
+scraper = "0.29"
 
 # Logging & error handling
 tracing = "0.1"

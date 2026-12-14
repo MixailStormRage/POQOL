@@ -14,8 +14,8 @@ mod imp {
     use tracing::debug;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-        KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-        VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+        KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_F, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+        VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V,
     };
 
     use crate::PlatformError;
@@ -60,27 +60,35 @@ mod imp {
         Ok(())
     }
 
-    /// Emulates `Ctrl+Alt+C` (when `advanced == true`) or `Ctrl+C` (when `advanced == false`)
-    /// so Path of Exile 2 copies the hovered item's text to the clipboard.
-    pub fn send_copy_item_shortcut(advanced: bool) -> Result<(), PlatformError> {
-        // Release interfering modifiers that may still be held from the user's trigger hotkey
-        // (for instance Shift or Win, or Alt when falling back to plain Ctrl+C).
-        let mut cleanup = Vec::new();
-        for vk in [VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN] {
-            if is_vk_down(vk) {
-                cleanup.push(key_input(vk, true));
-            }
-        }
-        if !advanced {
-            for vk in [VK_LMENU, VK_RMENU] {
-                if is_vk_down(vk) {
-                    cleanup.push(key_input(vk, true));
-                }
-            }
-        }
+    fn release_modifiers(vks: &[VIRTUAL_KEY]) -> Result<(), PlatformError> {
+        let cleanup: Vec<INPUT> = vks
+            .iter()
+            .copied()
+            .filter(|&vk| is_vk_down(vk))
+            .map(|vk| key_input(vk, true))
+            .collect();
         if !cleanup.is_empty() {
             dispatch_inputs(&cleanup)?;
             thread::sleep(Duration::from_millis(8));
+        }
+        Ok(())
+    }
+
+    fn send_ctrl_key_chord(key: VIRTUAL_KEY) -> Result<(), PlatformError> {
+        let inputs_down = [key_input(VK_LCONTROL, false), key_input(key, false)];
+        dispatch_inputs(&inputs_down)?;
+        thread::sleep(Duration::from_millis(18));
+        let inputs_up = [key_input(key, true), key_input(VK_LCONTROL, true)];
+        dispatch_inputs(&inputs_up)
+    }
+
+    /// Emulates `Ctrl+Alt+C` (when `advanced == true`) or `Ctrl+C` (when `advanced == false`)
+    /// so Path of Exile 2 copies the hovered item's text to the clipboard.
+    pub fn send_copy_item_shortcut(advanced: bool) -> Result<(), PlatformError> {
+        if advanced {
+            release_modifiers(&[VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN])?;
+        } else {
+            release_modifiers(&[VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN, VK_LMENU, VK_RMENU])?;
         }
 
         let ctrl_already_down = is_vk_down(VK_LCONTROL) || is_vk_down(VK_RCONTROL);
@@ -115,6 +123,25 @@ mod imp {
         );
         Ok(())
     }
+
+    /// Emulates `Ctrl+F` -> `Ctrl+V` inside Path of Exile 2 to populate the in-game search bar.
+    pub fn send_search_paste_shortcut() -> Result<(), PlatformError> {
+        release_modifiers(&[
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+            VK_LCONTROL,
+            VK_RCONTROL,
+        ])?;
+        send_ctrl_key_chord(VK_F)?;
+        thread::sleep(Duration::from_millis(45));
+        send_ctrl_key_chord(VK_V)?;
+        debug!("Emulated Ctrl+F -> Ctrl+V search paste shortcut");
+        Ok(())
+    }
 }
 
 /// Emulates `Ctrl+Alt+C` (`advanced = true`) or `Ctrl+C` (`advanced = false`) via Win32 `SendInput`.
@@ -126,6 +153,18 @@ pub fn send_copy_item_shortcut(advanced: bool) -> Result<(), PlatformError> {
     #[cfg(not(windows))]
     {
         let _ = advanced;
+        Err(PlatformError::UnsupportedPlatform)
+    }
+}
+
+/// Emulates `Ctrl+F` followed by `Ctrl+V` via Win32 `SendInput`.
+pub fn send_search_paste_shortcut() -> Result<(), PlatformError> {
+    #[cfg(windows)]
+    {
+        imp::send_search_paste_shortcut()
+    }
+    #[cfg(not(windows))]
+    {
         Err(PlatformError::UnsupportedPlatform)
     }
 }

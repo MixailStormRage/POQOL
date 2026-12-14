@@ -18,6 +18,8 @@ pub enum HotkeyAction {
     ToggleClickThrough,
     /// Capture and parse (price-check) the item currently hovered in Path of Exile 2.
     PriceCheck,
+    /// Open the built-in regex generator tab.
+    OpenRegex,
 }
 
 /// Diagnostic status for a single configured hotkey binding.

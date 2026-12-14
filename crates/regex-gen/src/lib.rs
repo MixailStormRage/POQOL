@@ -1,40 +1,32 @@
-//! Regular expression generator and minimizer for PoE 2 stash, vendor, and waystone search.
+//! Regular expression generator, 4-phase AST optimizer, PoE 2 block simulator,
+//! and bilingual catalog for stash, vendor, waystone, tablet, relic, jewel, and atlas search.
+
+pub mod ast;
+pub mod atlas;
+pub mod builder;
+pub mod catalog;
+pub mod compiler;
+pub mod limits;
+pub mod matcher;
+pub mod model;
+pub mod number_regex;
+pub mod optimizer;
+pub mod path_d;
+pub mod vendor;
+pub mod waystone;
+pub mod yofication;
 
 use thiserror::Error;
 
-/// Maximum length of the in-game search box in Path of Exile 2.
-pub const MAX_SEARCH_LENGTH: usize = 250;
+pub use limits::{MAX_SEARCH_LENGTH, validate_length};
 
-/// Errors returned by the regex builder and minimizer.
+/// Errors returned by the regex builder, optimizer, and catalog loader.
 #[derive(Debug, Error)]
 pub enum RegexError {
     #[error("generated regex length ({len}) exceeds game limit ({limit})")]
     LimitExceeded { len: usize, limit: usize },
-}
-
-/// Validates that a generated regex fits inside the in-game search limit.
-pub fn validate_length(pattern: &str) -> Result<(), RegexError> {
-    let len = pattern.chars().count();
-    if len > MAX_SEARCH_LENGTH {
-        return Err(RegexError::LimitExceeded {
-            len,
-            limit: MAX_SEARCH_LENGTH,
-        });
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_character_limit() {
-        assert!(validate_length("rarity|quant").is_ok());
-        let too_long = "a".repeat(MAX_SEARCH_LENGTH + 1);
-        assert!(matches!(
-            validate_length(&too_long),
-            Err(RegexError::LimitExceeded { .. })
-        ));
-    }
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON parse error: {0}")]
+    Json(#[from] serde_json::Error),
 }

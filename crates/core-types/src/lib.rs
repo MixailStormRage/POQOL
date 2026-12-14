@@ -13,7 +13,7 @@ pub use item::{
     WeaponStats,
 };
 pub use locale::Locale;
-pub use regex::{RegexMode, RegexPreset};
+pub use regex::{CharHealth, CharHealthLevel, RegexMode, RegexPreset};
 pub use trade::{
     ItemQueryFilters, ListingStatus, NinjaPrice, PriceListing, ResolvedStatFilter, SearchProfile,
     TradeSearchOutcome,

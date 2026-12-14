@@ -3,6 +3,7 @@
 mod config;
 mod logging;
 mod price_check;
+mod regex_tab;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -24,7 +25,10 @@ use trade_client::TradeClient;
 use trade_client::data_cache::TradeDictionaries;
 use trade_client::query_builder::build_browser_trade_url;
 use win_platform::Hwnd;
-use win_platform::clipboard::{ClipboardCaptureConfig, capture_item_text, read_clipboard_text};
+use win_platform::clipboard::{
+    ClipboardCaptureConfig, capture_item_text, paste_search_text_to_game, read_clipboard_text,
+    write_clipboard_text,
+};
 use win_platform::elevation::{ElevationReport, inspect_elevation};
 use win_platform::game_window::{FocusGateReport, FocusGateState, evaluate_focus_gate};
 use win_platform::hotkey::{HotkeyAction, HotkeyRegistrationStatus, OverlayHotkeys};
@@ -43,7 +47,7 @@ mod ui {
     slint::include_modules!();
 }
 
-pub use ui::{AppWindow, PriceModFilterRow, TradeListingRow};
+pub use ui::{AppWindow, PriceModFilterRow, RegexModRow, RegexPresetItem, TradeListingRow};
 
 thread_local! {
     static MAIN_TRAY: RefCell<Option<OverlayTray>> = const { RefCell::new(None) };
@@ -86,6 +90,28 @@ enum AppCommand {
     },
     OpenConfigDir,
     RefreshDiagnostics,
+    OpenRegex,
+    RegexSelectCategory(i32),
+    RegexToggleLocale,
+    RegexSelectLogic(i32),
+    RegexToggleYofication,
+    RegexSelectAffixFilter(i32),
+    RegexSearchChanged(String),
+    RegexSetRowState(String, i32),
+    RegexEditMin(String, String),
+    RegexEditMax(String, String),
+    RegexWsTier(i32),
+    RegexWsRarity(i32),
+    RegexWsCorrupted(i32),
+    RegexWsDelirious,
+    RegexSelectPart(i32),
+    RegexClear,
+    RegexCopy,
+    RegexPasteGame,
+    RegexSavePreset,
+    RegexApplyPreset(String),
+    RegexDeletePreset(String),
+    RegexStatusUpdated(String),
     Quit,
 }
 
@@ -131,6 +157,7 @@ struct OrchestratorState {
     trade_data_status: String,
     ninja_status: String,
     session: Option<PriceCheckSession>,
+    regex_tab: regex_tab::RegexTabState,
 }
 
 fn configure_slint_backend() -> anyhow::Result<()> {
@@ -239,6 +266,15 @@ fn set_window_visibility_on_ui(
     } else if let Err(err) = window.hide() {
         error!(error = %err, "failed to hide overlay window");
     }
+}
+
+fn push_regex_to_ui(weak_window: &Weak<AppWindow>, snapshot: regex_tab::RegexUiSnapshot) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            snapshot.apply_to(&win);
+        }
+    });
 }
 
 fn push_diagnostics_to_ui(
@@ -1031,6 +1067,156 @@ async fn run_orchestrator(
                         let flags = hwnd.and_then(|h| read_overlay_style_flags(h).ok());
                         push_diagnostics_to_ui(&weak_window, focus, elevation, hwnd, flags);
                     }
+                    AppCommand::OpenRegex => {
+                        state.user_visible = true;
+                        state.suppressed_by_focus = false;
+                        state.actually_visible = true;
+
+                        let weak = weak_window.clone();
+                        let handle = Arc::clone(&shared_handle);
+                        let click_through = state.click_through;
+                        let snap = state.regex_tab.snapshot(true);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(win) = weak.upgrade() {
+                                win.set_active_tab(2);
+                                snap.apply_to(&win);
+                                set_window_visibility_on_ui(&win, &handle, true, click_through);
+                            }
+                        });
+                        info!("Opened Built-in Regex Generator tab via hotkey");
+                    }
+                    AppCommand::RegexSelectCategory(idx) => {
+                        state.regex_tab.select_category(idx);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexToggleLocale => {
+                        state.regex_tab.toggle_locale();
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexSelectLogic(idx) => {
+                        state.regex_tab.select_logic(idx);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexToggleYofication => {
+                        state.regex_tab.toggle_yofication();
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexSelectAffixFilter(idx) => {
+                        state.regex_tab.select_affix_filter(idx);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexSearchChanged(query) => {
+                        state.regex_tab.set_search_query(query);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexSetRowState(id, st) => {
+                        state.regex_tab.set_row_state(&id, st);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexEditMin(id, val) => {
+                        state.regex_tab.edit_min(&id, val);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexEditMax(id, val) => {
+                        state.regex_tab.edit_max(&id, val);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexWsTier(tier) => {
+                        state.regex_tab.set_ws_tier(tier);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexWsRarity(rarity) => {
+                        state.regex_tab.set_ws_rarity(rarity);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexWsCorrupted(corrupted) => {
+                        state.regex_tab.set_ws_corrupted(corrupted);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexWsDelirious => {
+                        state.regex_tab.toggle_ws_delirious();
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexSelectPart(idx) => {
+                        state.regex_tab.select_part(idx);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexClear => {
+                        state.regex_tab.clear_current();
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexCopy => {
+                        let pat = state.regex_tab.active_pattern();
+                        if pat.is_empty() {
+                            state.regex_tab.set_status_text(
+                                "Nothing to copy — select modifiers or quick conditions first."
+                                    .to_owned(),
+                            );
+                            push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                            continue;
+                        }
+                        let tx = cmd_tx.clone();
+                        let char_len = pat.chars().count();
+                        tokio::spawn(async move {
+                            let res =
+                                tokio::task::spawn_blocking(move || write_clipboard_text(&pat))
+                                    .await;
+                            let msg = match res {
+                                Ok(Ok(())) => {
+                                    format!("Copied regex ({char_len} chars) to clipboard.")
+                                }
+                                Ok(Err(err)) => format!("Clipboard write error: {err}"),
+                                Err(err) => format!("Clipboard worker panicked: {err}"),
+                            };
+                            let _ = tx.send(AppCommand::RegexStatusUpdated(msg));
+                        });
+                    }
+                    AppCommand::RegexPasteGame => {
+                        let pat = state.regex_tab.active_pattern();
+                        if pat.is_empty() {
+                            state.regex_tab.set_status_text(
+                                "Nothing to paste — select modifiers or quick conditions first."
+                                    .to_owned(),
+                            );
+                            push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                            continue;
+                        }
+                        let tx = cmd_tx.clone();
+                        let char_len = pat.chars().count();
+                        tokio::spawn(async move {
+                            let res = tokio::task::spawn_blocking(move || {
+                                paste_search_text_to_game(&pat)
+                            })
+                            .await;
+                            let msg = match res {
+                                Ok(Ok(true)) => format!(
+                                    "Pasted {char_len} chars to PoE 2 search (Ctrl+F → Ctrl+V)."
+                                ),
+                                Ok(Ok(false)) => format!(
+                                    "Copied {char_len} chars (PoE 2 window not detected)."
+                                ),
+                                Ok(Err(err)) => format!("Paste failed: {err}"),
+                                Err(err) => format!("Paste worker panicked: {err}"),
+                            };
+                            let _ = tx.send(AppCommand::RegexStatusUpdated(msg));
+                        });
+                    }
+                    AppCommand::RegexSavePreset => {
+                        state.regex_tab.save_current_preset();
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexApplyPreset(id) => {
+                        state.regex_tab.apply_preset(&id);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(true));
+                    }
+                    AppCommand::RegexDeletePreset(id) => {
+                        state.regex_tab.delete_preset(&id);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
+                    AppCommand::RegexStatusUpdated(msg) => {
+                        state.regex_tab.set_status_text(msg);
+                        push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
+                    }
                     AppCommand::Quit => {
                         info!("Quit requested; shutting down PoQoL");
                         let _ = slint::invoke_from_event_loop(|| {
@@ -1126,6 +1312,10 @@ fn main() -> anyhow::Result<()> {
             HotkeyAction::PriceCheck,
             loaded.config.hotkeys.price_check.clone(),
         ),
+        (
+            HotkeyAction::OpenRegex,
+            loaded.config.hotkeys.open_regex.clone(),
+        ),
     ];
 
     let hotkeys = match OverlayHotkeys::new(&hotkey_bindings) {
@@ -1136,6 +1326,7 @@ fn main() -> anyhow::Result<()> {
                     HotkeyAction::ToggleOverlay => AppCommand::ToggleOverlay,
                     HotkeyAction::ToggleClickThrough => AppCommand::ToggleClickThrough,
                     HotkeyAction::PriceCheck => AppCommand::CaptureItem,
+                    HotkeyAction::OpenRegex => AppCommand::OpenRegex,
                 };
                 let _ = tx.send(cmd);
             });
@@ -1197,6 +1388,11 @@ fn main() -> anyhow::Result<()> {
         HotkeyAction::PriceCheck,
         &loaded.config.hotkeys.price_check,
     );
+    let (regex_hk_text, regex_hk_ok) = format_hotkey_status(
+        statuses,
+        HotkeyAction::OpenRegex,
+        &loaded.config.hotkeys.open_regex,
+    );
 
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     window.set_click_through(loaded.config.overlay.click_through_on_start);
@@ -1207,6 +1403,8 @@ fn main() -> anyhow::Result<()> {
     window.set_clickthrough_hotkey_ok(clickthrough_hk_ok);
     window.set_pricecheck_hotkey_text(pricecheck_hk_text.into());
     window.set_pricecheck_hotkey_ok(pricecheck_hk_ok);
+    window.set_regex_hotkey_text(regex_hk_text.into());
+    window.set_regex_hotkey_ok(regex_hk_ok);
     window.set_capture_status_text(
         format!(
             "Hover an item in PoE 2 and press {}, or click Parse Clipboard.",
@@ -1319,6 +1517,126 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let tx = cmd_tx.clone();
+        window.on_regex_select_category_requested(move |idx| {
+            let _ = tx.send(AppCommand::RegexSelectCategory(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_toggle_locale_requested(move || {
+            let _ = tx.send(AppCommand::RegexToggleLocale);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_select_logic_requested(move |idx| {
+            let _ = tx.send(AppCommand::RegexSelectLogic(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_toggle_yofication_requested(move || {
+            let _ = tx.send(AppCommand::RegexToggleYofication);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_select_affix_filter_requested(move |idx| {
+            let _ = tx.send(AppCommand::RegexSelectAffixFilter(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_search_edited(move |q| {
+            let _ = tx.send(AppCommand::RegexSearchChanged(q.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_set_row_state_requested(move |id, st| {
+            let _ = tx.send(AppCommand::RegexSetRowState(id.to_string(), st));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_edit_min_requested(move |id, val| {
+            let _ = tx.send(AppCommand::RegexEditMin(id.to_string(), val.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_edit_max_requested(move |id, val| {
+            let _ = tx.send(AppCommand::RegexEditMax(id.to_string(), val.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_ws_tier_requested(move |tier| {
+            let _ = tx.send(AppCommand::RegexWsTier(tier));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_ws_rarity_requested(move |rarity| {
+            let _ = tx.send(AppCommand::RegexWsRarity(rarity));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_ws_corrupted_requested(move |corrupted| {
+            let _ = tx.send(AppCommand::RegexWsCorrupted(corrupted));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_ws_delirious_requested(move || {
+            let _ = tx.send(AppCommand::RegexWsDelirious);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_select_part_requested(move |idx| {
+            let _ = tx.send(AppCommand::RegexSelectPart(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_clear_requested(move || {
+            let _ = tx.send(AppCommand::RegexClear);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_copy_requested(move || {
+            let _ = tx.send(AppCommand::RegexCopy);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_paste_game_requested(move || {
+            let _ = tx.send(AppCommand::RegexPasteGame);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_save_preset_requested(move || {
+            let _ = tx.send(AppCommand::RegexSavePreset);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_apply_preset_requested(move |id| {
+            let _ = tx.send(AppCommand::RegexApplyPreset(id.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_regex_delete_preset_requested(move |id| {
+            let _ = tx.send(AppCommand::RegexDeletePreset(id.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
         window.on_hide_requested(move || {
             let _ = tx.send(AppCommand::HideOverlay);
         });
@@ -1371,6 +1689,14 @@ fn main() -> anyhow::Result<()> {
         Arc::new(TradeClient::new(cache_dir, user_agent).context("failed to build TradeClient")?);
     let active_league = Arc::new(std::sync::RwLock::new(loaded.config.league.clone()));
 
+    let app_dir = config::app_data_dir();
+    let regex_tab = regex_tab::RegexTabState::new(
+        loaded.config.locale,
+        &app_dir,
+        app_dir.join("regex_presets.json"),
+    );
+    regex_tab.apply_to(&window, true);
+
     let initial_visible = loaded.config.overlay.show_on_startup;
     let initial_click_through = loaded.config.overlay.click_through_on_start;
     let orchestrator_state = OrchestratorState {
@@ -1387,6 +1713,7 @@ fn main() -> anyhow::Result<()> {
         trade_data_status: "Trade2 dictionaries: loading...".to_owned(),
         ninja_status: "poe.ninja/poe2: syncing...".to_owned(),
         session: None,
+        regex_tab,
     };
 
     let orchestrator_handle = runtime.spawn(run_orchestrator(

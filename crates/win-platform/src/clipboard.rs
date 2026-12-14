@@ -12,7 +12,8 @@ use arboard::Clipboard;
 use tracing::{debug, warn};
 
 use crate::PlatformError;
-use crate::input::send_copy_item_shortcut;
+use crate::game_window::{find_game_window, focus_game_window};
+use crate::input::{send_copy_item_shortcut, send_search_paste_shortcut};
 
 const POE_ITEM_HEADERS: &[&str] = &["Item Class: ", "Rarity: ", "Класс предмета: ", "Редкость: "];
 
@@ -61,6 +62,30 @@ pub fn is_poe_item_text(text: &str) -> bool {
     POE_ITEM_HEADERS
         .iter()
         .any(|prefix| cleaned.starts_with(prefix))
+}
+
+/// Writes plain UTF-8 text to the system clipboard.
+pub fn write_clipboard_text(text: &str) -> Result<(), PlatformError> {
+    let mut clipboard = Clipboard::new()
+        .map_err(|err| PlatformError::Clipboard(format!("failed to open clipboard: {err}")))?;
+    clipboard
+        .set_text(text.to_owned())
+        .map_err(|err| PlatformError::Clipboard(format!("failed to write clipboard text: {err}")))
+}
+
+/// Copies `text` to clipboard, focuses Path of Exile 2 (if running), and sends `Ctrl+F` -> `Ctrl+V`.
+///
+/// Returns `Ok(true)` if pasted into a running PoE 2 window, or `Ok(false)` if PoE 2 was not
+/// detected (in which case `text` remains on the clipboard for manual pasting).
+pub fn paste_search_text_to_game(text: &str) -> Result<bool, PlatformError> {
+    write_clipboard_text(text)?;
+    let Some(game) = find_game_window() else {
+        return Ok(false);
+    };
+    focus_game_window(game.hwnd)?;
+    thread::sleep(Duration::from_millis(45));
+    send_search_paste_shortcut()?;
+    Ok(true)
 }
 
 /// Reads the current plain-text contents of the system clipboard without modifying it.

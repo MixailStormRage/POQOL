@@ -26,6 +26,26 @@ export struct TradeListingRow {
     status-kind: int, // 0 = Online, 1 = AFK, 2 = Offline, 3 = InstantBuyout
 }
 
+export struct RegexModRow {
+    id: string,
+    label: string,
+    meta-text: string,
+    affix-badge: string,
+    state: int, // 0 = off, 1 = want (+), 2 = opt (?), 3 = exclude (!)
+    has-range: bool,
+    min-text: string,
+    max-text: string,
+    allow-opt: bool,
+    allow-exclude: bool,
+}
+
+export struct RegexPresetItem {
+    id: string,
+    name: string,
+    category: string,
+    builtin: bool,
+}
+
 component FilterPillButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
@@ -144,6 +164,7 @@ component StatusPill inherits Rectangle {
 component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
+    in property <bool> emphasis: false;
     in property <bool> danger: false;
     callback clicked();
 
@@ -153,11 +174,11 @@ component ActionButton inherits Rectangle {
     background: touch.pressed
         ? #33291d
         : touch.has-hover
-            ? (root.danger ? #4a2020 : (root.active ? #3c301c : #2a231b))
-            : (root.danger ? #331717 : (root.active ? #2f2617 : #1f1a15));
+            ? (root.danger ? #4a2020 : (root.emphasis ? #364d2b : (root.active ? #3c301c : #2a231b)))
+            : (root.danger ? #331717 : (root.emphasis ? #23381c : (root.active ? #2f2617 : #1f1a15)));
     border-color: root.danger
         ? #8a3a3a
-        : (root.active ? #c8a85c : #473a28);
+        : (root.emphasis ? #6fa84d : (root.active ? #c8a85c : #473a28));
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -173,7 +194,7 @@ component ActionButton inherits Rectangle {
 
         Text {
             text: root.label;
-            color: root.danger ? #f0a1a1 : (root.active ? #f2dfb0 : #dfd5c2);
+            color: root.danger ? #f0a1a1 : (root.emphasis ? #b8f09c : (root.active ? #f2dfb0 : #dfd5c2));
             font-size: 12px;
             font-weight: 600;
             vertical-alignment: center;
@@ -249,7 +270,7 @@ export component AppWindow inherits Window {
     height: 740px;
 
     in property <string> app-version: "0.1.0";
-    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Price Check
+    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Price Check, 2 = Regex
     in property <bool> click-through: false;
     in property <bool> follow-game-focus: true;
 
@@ -276,6 +297,8 @@ export component AppWindow inherits Window {
     in property <bool> clickthrough-hotkey-ok: true;
     in property <string> pricecheck-hotkey-text: "Ctrl+D";
     in property <bool> pricecheck-hotkey-ok: true;
+    in property <string> regex-hotkey-text: "Ctrl+Shift+F";
+    in property <bool> regex-hotkey-ok: true;
     in property <string> config-path-text: "%LOCALAPPDATA%\\PoQoL\\config.toml";
     in property <string> config-warning-text: "";
 
@@ -325,6 +348,26 @@ export component AppWindow inherits Window {
     in property <string> trade-error-text: "";
     in property <[TradeListingRow]> trade-listings: [];
 
+    // Stage 4 Built-in Regex Generator properties
+    in property <int> regex-category: 0; // 0..8
+    in property <bool> regex-locale-ru: true;
+    in property <int> regex-logic: 0; // 0=AND, 1=OR, 2=MIXED
+    in property <bool> regex-yofication: true;
+    in property <int> regex-affix-filter: 0; // 0=All, 1=PRE, 2=SUF, 3=Selected
+    in property <int> regex-ws-tier: 0; // 0=Any, 1=T11+, 2=T14+, 3=T15+
+    in property <int> regex-ws-rarity: 0; // 0=Any, 1=Normal, 2=Magic, 3=Rare
+    in property <int> regex-ws-corrupted: 0; // 0=Any, 1=Corrupted, 2=Uncorrupted
+    in property <bool> regex-ws-delirious: false;
+    in property <[RegexModRow]> regex-rows: [];
+    in property <string> regex-rows-summary: "MODIFIERS";
+    in property <string> regex-output: "";
+    in property <[string]> regex-split-parts: [];
+    in property <int> regex-active-part: 0;
+    in property <int> regex-char-count: 0;
+    in property <int> regex-char-health: 0; // 0=Safe, 1=Warning, 2=OverLimit
+    in property <string> regex-status-text: "";
+    in property <[RegexPresetItem]> regex-presets: [];
+
     callback drag-window-requested();
     callback toggle-click-through-requested();
     callback toggle-follow-focus-requested();
@@ -342,6 +385,28 @@ export component AppWindow inherits Window {
     callback open-trade-browser-requested();
     callback hide-requested();
     callback quit-requested();
+
+    // Stage 4 Regex tab callbacks
+    callback regex-select-category-requested(int);
+    callback regex-toggle-locale-requested();
+    callback regex-select-logic-requested(int);
+    callback regex-toggle-yofication-requested();
+    callback regex-select-affix-filter-requested(int);
+    callback regex-search-edited(string);
+    callback regex-set-row-state-requested(string, int);
+    callback regex-edit-min-requested(string, string);
+    callback regex-edit-max-requested(string, string);
+    callback regex-ws-tier-requested(int);
+    callback regex-ws-rarity-requested(int);
+    callback regex-ws-corrupted-requested(int);
+    callback regex-ws-delirious-requested();
+    callback regex-select-part-requested(int);
+    callback regex-clear-requested();
+    callback regex-copy-requested();
+    callback regex-paste-game-requested();
+    callback regex-save-preset-requested();
+    callback regex-apply-preset-requested(string);
+    callback regex-delete-preset-requested(string);
 
     Rectangle {
         x: 4px;
@@ -453,6 +518,14 @@ export component AppWindow inherits Window {
                         selected: root.active-tab == 1;
                         clicked => {
                             root.active-tab = 1;
+                        }
+                    }
+
+                    TabButton {
+                        label: "Regex";
+                        selected: root.active-tab == 2;
+                        clicked => {
+                            root.active-tab = 2;
                         }
                     }
                 }
@@ -675,6 +748,14 @@ export component AppWindow inherits Window {
                         StatusPill {
                             label: "Click-Through: " + root.clickthrough-hotkey-text;
                             active: root.clickthrough-hotkey-ok;
+                            inactive-bg: #3b1818;
+                            inactive-border: #a64444;
+                            inactive-fg: #f0a8a8;
+                        }
+
+                        StatusPill {
+                            label: "Regex: " + root.regex-hotkey-text;
+                            active: root.regex-hotkey-ok;
                             inactive-bg: #3b1818;
                             inactive-border: #a64444;
                             inactive-fg: #f0a8a8;
@@ -1313,6 +1394,702 @@ export component AppWindow inherits Window {
 
                 if !root.has-parsed-item: Rectangle {
                     vertical-stretch: 1;
+                }
+            }
+
+            // Tab 2: Built-in Regex Generator (RU + EN)
+            if root.active-tab == 2: VerticalLayout {
+                spacing: 6px;
+                vertical-stretch: 1;
+
+                // Category selector (2 compact rows)
+                VerticalLayout {
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Waystones";
+                            active: root.regex-category == 0;
+                            clicked => { root.regex-select-category-requested(0); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Tablets";
+                            active: root.regex-category == 1;
+                            clicked => { root.regex-select-category-requested(1); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Relics";
+                            active: root.regex-category == 2;
+                            clicked => { root.regex-select-category-requested(2); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Jewels";
+                            active: root.regex-category == 3;
+                            clicked => { root.regex-select-category-requested(3); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Atlas";
+                            active: root.regex-category == 4;
+                            clicked => { root.regex-select-category-requested(4); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 4px;
+
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Vendor";
+                            active: root.regex-category == 5;
+                            clicked => { root.regex-select-category-requested(5); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Belts";
+                            active: root.regex-category == 6;
+                            clicked => { root.regex-select-category-requested(6); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Rings";
+                            active: root.regex-category == 7;
+                            clicked => { root.regex-select-category-requested(7); }
+                        }
+                        FilterPillButton {
+                            horizontal-stretch: 1;
+                            label: "Amulets";
+                            active: root.regex-category == 8;
+                            clicked => { root.regex-select-category-requested(8); }
+                        }
+                    }
+                }
+
+                // Controls bar: Locale RU/EN, Logic AND/OR/MIX, [её], Clear
+                HorizontalLayout {
+                    spacing: 5px;
+
+                    FilterPillButton {
+                        width: 44px;
+                        label: root.regex-locale-ru ? "RU" : "EN";
+                        active: true;
+                        clicked => { root.regex-toggle-locale-requested(); }
+                    }
+
+                    FilterPillButton {
+                        width: 46px;
+                        label: "AND";
+                        active: root.regex-logic == 0;
+                        enabled: root.regex-category != 4;
+                        clicked => { root.regex-select-logic-requested(0); }
+                    }
+
+                    FilterPillButton {
+                        width: 44px;
+                        label: "OR";
+                        active: root.regex-logic == 1;
+                        enabled: root.regex-category != 4;
+                        clicked => { root.regex-select-logic-requested(1); }
+                    }
+
+                    FilterPillButton {
+                        width: 46px;
+                        label: "MIX";
+                        active: root.regex-logic == 2;
+                        enabled: root.regex-category != 4;
+                        clicked => { root.regex-select-logic-requested(2); }
+                    }
+
+                    if root.regex-locale-ru && root.regex-category != 4 && root.regex-category != 5: FilterPillButton {
+                        width: 44px;
+                        label: "[её]";
+                        active: root.regex-yofication;
+                        clicked => { root.regex-toggle-yofication-requested(); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    FilterPillButton {
+                        width: 56px;
+                        label: "Clear";
+                        clicked => { root.regex-clear-requested(); }
+                    }
+                }
+
+                // Waystone quick-conditions strip
+                if root.regex-category == 0: Rectangle {
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: #362d21;
+                    background: #14110ee8;
+
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            Text {
+                                text: "Tier:";
+                                color: #a8997e;
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                            }
+                            FilterPillButton {
+                                width: 36px;
+                                label: "Any";
+                                active: root.regex-ws-tier == 0;
+                                clicked => { root.regex-ws-tier-requested(0); }
+                            }
+                            FilterPillButton {
+                                width: 42px;
+                                label: "T11+";
+                                active: root.regex-ws-tier == 1;
+                                clicked => { root.regex-ws-tier-requested(1); }
+                            }
+                            FilterPillButton {
+                                width: 42px;
+                                label: "T14+";
+                                active: root.regex-ws-tier == 2;
+                                clicked => { root.regex-ws-tier-requested(2); }
+                            }
+                            FilterPillButton {
+                                width: 42px;
+                                label: "T15+";
+                                active: root.regex-ws-tier == 3;
+                                clicked => { root.regex-ws-tier-requested(3); }
+                            }
+
+                            Rectangle { width: 6px; }
+
+                            Text {
+                                text: "Rarity:";
+                                color: #a8997e;
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                            }
+                            FilterPillButton {
+                                width: 36px;
+                                label: "Any";
+                                active: root.regex-ws-rarity == 0;
+                                clicked => { root.regex-ws-rarity-requested(0); }
+                            }
+                            FilterPillButton {
+                                width: 48px;
+                                label: "Norm";
+                                active: root.regex-ws-rarity == 1;
+                                clicked => { root.regex-ws-rarity-requested(1); }
+                            }
+                            FilterPillButton {
+                                width: 50px;
+                                label: "Magic";
+                                active: root.regex-ws-rarity == 2;
+                                clicked => { root.regex-ws-rarity-requested(2); }
+                            }
+                            FilterPillButton {
+                                width: 46px;
+                                label: "Rare";
+                                active: root.regex-ws-rarity == 3;
+                                clicked => { root.regex-ws-rarity-requested(3); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            Text {
+                                text: "Corrupt:";
+                                color: #a8997e;
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                            }
+                            FilterPillButton {
+                                width: 40px;
+                                label: "Any";
+                                active: root.regex-ws-corrupted == 0;
+                                clicked => { root.regex-ws-corrupted-requested(0); }
+                            }
+                            FilterPillButton {
+                                width: 40px;
+                                label: "Yes";
+                                active: root.regex-ws-corrupted == 1;
+                                clicked => { root.regex-ws-corrupted-requested(1); }
+                            }
+                            FilterPillButton {
+                                width: 36px;
+                                label: "No";
+                                active: root.regex-ws-corrupted == 2;
+                                clicked => { root.regex-ws-corrupted-requested(2); }
+                            }
+
+                            Rectangle { width: 8px; }
+
+                            FilterPillButton {
+                                width: 68px;
+                                label: "Delirium";
+                                active: root.regex-ws-delirious;
+                                clicked => { root.regex-ws-delirious-requested(); }
+                            }
+                        }
+                    }
+                }
+
+                // Search box & affix filter chips
+                HorizontalLayout {
+                    spacing: 5px;
+
+                    Rectangle {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: regex_search_input.has-focus ? #c8a85c : #3f3426;
+                        background: #120f0c;
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 6px;
+                            spacing: 4px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                regex_search_input := TextInput {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    color: #f2dfb0;
+                                    font-size: 11.5px;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    edited => {
+                                        root.regex-search-edited(self.text);
+                                    }
+                                }
+
+                                if regex_search_input.text == "" && !regex_search_input.has-focus: Text {
+                                    text: "Filter modifiers...";
+                                    color: #635847;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if regex_search_input.text != "": Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 3px;
+                                background: clear_search_touch.has-hover ? #33291d : transparent;
+
+                                clear_search_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        regex_search_input.text = "";
+                                        root.regex-search-edited("");
+                                    }
+                                }
+
+                                Text {
+                                    text: "×";
+                                    color: #c8a85c;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    FilterPillButton {
+                        width: 34px;
+                        label: "All";
+                        active: root.regex-affix-filter == 0;
+                        clicked => { root.regex-select-affix-filter-requested(0); }
+                    }
+                    FilterPillButton {
+                        width: 38px;
+                        label: "PRE";
+                        active: root.regex-affix-filter == 1;
+                        clicked => { root.regex-select-affix-filter-requested(1); }
+                    }
+                    FilterPillButton {
+                        width: 38px;
+                        label: "SUF";
+                        active: root.regex-affix-filter == 2;
+                        clicked => { root.regex-select-affix-filter-requested(2); }
+                    }
+                    FilterPillButton {
+                        width: 36px;
+                        label: "Sel";
+                        active: root.regex-affix-filter == 3;
+                        clicked => { root.regex-select-affix-filter-requested(3); }
+                    }
+                }
+
+                // Scrollable Modifier / Node / Property list
+                SectionCard {
+                    heading: root.regex-rows-summary;
+                    min-height: 140px;
+                    vertical-stretch: 1;
+
+                    ListView {
+                        vertical-stretch: 1;
+
+                        for row in root.regex-rows: Rectangle {
+                            min-height: 32px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            background: row.state == 1
+                                ? #192b1cee
+                                : (row.state == 2
+                                    ? #292212ee
+                                    : (row.state == 3 ? #2f1616ee : #13110eee));
+                            border-color: row.state == 1
+                                ? #4f9e61
+                                : (row.state == 2
+                                    ? #b8913b
+                                    : (row.state == 3 ? #a64444 : #282118));
+
+                            HorizontalLayout {
+                                padding: 5px;
+                                spacing: 5px;
+
+                                // '+' want / match button
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3px;
+                                    border-width: 1px;
+                                    background: row.state == 1 ? #285c34 : #1d1813;
+                                    border-color: row.state == 1 ? #69c97d : #4a3d2b;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.regex-set-row-state-requested(row.id, row.state == 1 ? 0 : 1);
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "+";
+                                        color: row.state == 1 ? #b8f5c4 : #b8aa90;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                // '?' optional button (MIXED mode)
+                                if row.allow-opt: Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3px;
+                                    border-width: 1px;
+                                    background: row.state == 2 ? #524018 : #1d1813;
+                                    border-color: row.state == 2 ? #d4ac4e : #4a3d2b;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.regex-set-row-state-requested(row.id, row.state == 2 ? 0 : 2);
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "?";
+                                        color: row.state == 2 ? #fae198 : #b8aa90;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                // '!' exclude button
+                                if row.allow-exclude: Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3px;
+                                    border-width: 1px;
+                                    background: row.state == 3 ? #612222 : #1d1813;
+                                    border-color: row.state == 3 ? #d46161 : #4a3d2b;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.regex-set-row-state-requested(row.id, row.state == 3 ? 0 : 3);
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "!";
+                                        color: row.state == 3 ? #f7b2b2 : #b8aa90;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                // Affix badge
+                                Rectangle {
+                                    height: 17px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 3px;
+                                    background: #241e16;
+                                    border-width: 1px;
+                                    border-color: #3f3426;
+
+                                    HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 4px;
+
+                                        Text {
+                                            text: row.affix-badge;
+                                            color: #bfb296;
+                                            font-size: 9.5px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                // Description & metadata
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+
+                                    Text {
+                                        text: row.label;
+                                        color: row.state == 0 ? #c9bea8 : #f4ebd8;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+
+                                    if row.meta-text != "": Text {
+                                        text: row.meta-text;
+                                        color: #827662;
+                                        font-size: 9.5px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                // Inline min/max inputs when selected with numeric range
+                                if row.has-range && (row.state == 1 || row.state == 2): HorizontalLayout {
+                                    spacing: 3px;
+
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 20px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 3px;
+                                        border-width: 1px;
+                                        border-color: r_min.has-focus ? #c8a85c : #3f3426;
+                                        background: #120f0c;
+
+                                        r_min := TextInput {
+                                            text: row.min-text;
+                                            color: #f2dfb0;
+                                            font-size: 10.5px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            single-line: true;
+                                            edited => {
+                                                root.regex-edit-min-requested(row.id, self.text);
+                                            }
+                                        }
+
+                                        if r_min.text == "" && !r_min.has-focus: Text {
+                                            text: "min";
+                                            color: #5c5140;
+                                            font-size: 9.5px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 20px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 3px;
+                                        border-width: 1px;
+                                        border-color: r_max.has-focus ? #c8a85c : #3f3426;
+                                        background: #120f0c;
+
+                                        r_max := TextInput {
+                                            text: row.max-text;
+                                            color: #f2dfb0;
+                                            font-size: 10.5px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            single-line: true;
+                                            edited => {
+                                                root.regex-edit-max-requested(row.id, self.text);
+                                            }
+                                        }
+
+                                        if r_max.text == "" && !r_max.has-focus: Text {
+                                            text: "max";
+                                            color: #5c5140;
+                                            font-size: 9.5px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Presets strip
+                HorizontalLayout {
+                    spacing: 5px;
+                    height: 26px;
+
+                    Text {
+                        text: "Presets:";
+                        color: #a8997e;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+
+                    Flickable {
+                        horizontal-stretch: 1;
+                        height: 26px;
+                        content-width: presets_row.preferred-width;
+                        content-height: 26px;
+                        interactive: true;
+
+                        presets_row := HorizontalLayout {
+                            spacing: 4px;
+
+                            for preset in root.regex-presets: HorizontalLayout {
+                                spacing: 2px;
+
+                                FilterPillButton {
+                                    label: preset.name;
+                                    clicked => {
+                                        root.regex-apply-preset-requested(preset.id);
+                                    }
+                                }
+
+                                if !preset.builtin: FilterPillButton {
+                                    width: 22px;
+                                    label: "×";
+                                    clicked => {
+                                        root.regex-delete-preset-requested(preset.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    FilterPillButton {
+                        width: 56px;
+                        label: "+ Save";
+                        emphasis: true;
+                        clicked => { root.regex-save-preset-requested(); }
+                    }
+                }
+
+                // Compiled Regex Output & Actions Card
+                SectionCard {
+                    heading: "COMPILED POE 2 REGEX";
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            if root.regex-split-parts.length > 1: HorizontalLayout {
+                                spacing: 4px;
+
+                                for _part[idx] in root.regex-split-parts: FilterPillButton {
+                                    width: 56px;
+                                    label: "Part " + (idx + 1);
+                                    active: root.regex-active-part == idx;
+                                    clicked => { root.regex-select-part-requested(idx); }
+                                }
+                            }
+                        }
+
+                        StatusPill {
+                            label: root.regex-char-count + " / 250 chars";
+                            active: true;
+                            active-bg: root.regex-char-health == 2
+                                ? #3b1818
+                                : (root.regex-char-health == 1 ? #3b2d12 : #1c3a29);
+                            active-border: root.regex-char-health == 2
+                                ? #a64444
+                                : (root.regex-char-health == 1 ? #c89b38 : #3d8b5e);
+                            active-fg: root.regex-char-health == 2
+                                ? #f0a8a8
+                                : (root.regex-char-health == 1 ? #f5d37f : #8ce0ad);
+                        }
+                    }
+
+                    Rectangle {
+                        min-height: 36px;
+                        max-height: 54px;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: #362d21;
+                        background: #0d0b09;
+
+                        HorizontalLayout {
+                            padding: 6px;
+
+                            Text {
+                                text: root.regex-output != ""
+                                    ? root.regex-output
+                                    : "<empty regex — select modifiers or quick conditions above>";
+                                color: root.regex-output != "" ? #f2dfb0 : #6b604e;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        ActionButton {
+                            horizontal-stretch: 1;
+                            emphasis: true;
+                            label: "Paste to Game (Ctrl+F→V)";
+                            clicked => { root.regex-paste-game-requested(); }
+                        }
+
+                        ActionButton {
+                            width: 72px;
+                            active: true;
+                            label: "Copy";
+                            clicked => { root.regex-copy-requested(); }
+                        }
+                    }
+
+                    if root.regex-status-text != "": Text {
+                        text: root.regex-status-text;
+                        color: #b8aa90;
+                        font-size: 10.5px;
+                        overflow: elide;
+                    }
                 }
             }
 

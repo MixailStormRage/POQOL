@@ -1,0 +1,23 @@
+[package]
+name = "data-etl"
+description = "Offline and CI ETL utility generating PoE 2 modifier and regex dictionaries from poe2db.tw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+core-types.workspace = true
+regex-gen.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

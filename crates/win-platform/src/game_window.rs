@@ -150,7 +150,8 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClientRect, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
+        SetForegroundWindow, ShowWindow,
     };
     use windows::core::{BOOL, PWSTR};
 
@@ -478,6 +479,25 @@ mod imp {
         evaluate_focus_gate().game_window
     }
 
+    pub fn focus_game_window(hwnd: Hwnd) -> Result<(), PlatformError> {
+        let raw = HWND(hwnd.as_raw() as *mut c_void);
+        if raw.0.is_null() {
+            return Err(PlatformError::InvalidWindowHandle);
+        }
+        // SAFETY: `raw` is a validated non-null top-level game window HWND.
+        if unsafe { IsIconic(raw) }.as_bool() {
+            // SAFETY: Restore minimized game window before bringing it to foreground.
+            let _ = unsafe { ShowWindow(raw, SW_RESTORE) };
+        }
+        // SAFETY: Foreground switch triggered explicitly by user's Paste-to-Game action.
+        if !unsafe { SetForegroundWindow(raw) }.as_bool() {
+            return Err(PlatformError::Win32(
+                "SetForegroundWindow failed (foreground lock or UIPI restriction)".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     #[allow(dead_code)]
     fn _assert_hwnd_roundtrip(hwnd: Hwnd) -> HWND {
         HWND(hwnd.as_raw() as *mut c_void)
@@ -506,6 +526,19 @@ pub fn find_game_window() -> Option<GameWindowInfo> {
     #[cfg(not(windows))]
     {
         None
+    }
+}
+
+/// Brings the target Path of Exile window to the foreground (restoring it if minimized).
+pub fn focus_game_window(hwnd: Hwnd) -> Result<(), PlatformError> {
+    #[cfg(windows)]
+    {
+        imp::focus_game_window(hwnd)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        Err(PlatformError::UnsupportedPlatform)
     }
 }
 

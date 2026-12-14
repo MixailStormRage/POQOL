@@ -43,6 +43,7 @@ perf.data*
 *.temp
 *.bak
 .cache/
+.etl-cache/
 
 # Local planning notes & reference repositories
 /poe2-overlay-plan.md
