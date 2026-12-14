@@ -43,6 +43,7 @@ struct CategorySelection {
     ws_rarity: i32,    // 0=Any, 1=Normal, 2=Magic, 3=Rare
     ws_corrupted: i32, // 0=Any, 1=Corrupted, 2=Uncorrupted
     ws_delirious: bool,
+    custom_fragments: Vec<String>,
     manual_pattern: Option<String>,
 }
 
@@ -56,6 +57,7 @@ impl CategorySelection {
         self.ws_rarity = 0;
         self.ws_corrupted = 0;
         self.ws_delirious = false;
+        self.custom_fragments.clear();
         self.manual_pattern = None;
     }
 
@@ -87,7 +89,7 @@ impl CategorySelection {
     }
 
     fn active_count(&self) -> usize {
-        self.wanted.len() + self.optional.len() + self.excluded.len()
+        self.wanted.len() + self.optional.len() + self.excluded.len() + self.custom_fragments.len()
     }
 }
 
@@ -401,6 +403,60 @@ impl RegexTabState {
         self.status_text = status;
     }
 
+    /// Imports a regex fragment from Stage 5 (`Mods / Craft`) into the matching regex category.
+    pub fn add_from_mod_db(
+        &mut self,
+        pool_slug: &str,
+        regex_fragment: &str,
+        label: &str,
+        locale: Locale,
+    ) {
+        let trimmed = regex_fragment.trim();
+        if trimmed.is_empty() {
+            self.status_text = "Modifier has no PoE 2 search regex fragment.".to_owned();
+            return;
+        }
+
+        self.locale = locale;
+        self.affix_filter = 0;
+        let target_cat = mod_db::regex_category_for_pool(pool_slug)
+            .map(category_from_slug)
+            .unwrap_or(RegexCategoryId::Vendor);
+        self.category = target_cat;
+
+        // Prefer selecting an existing catalog family when an exact regex preview matches.
+        let matched_native_id = self.catalog.category_data(target_cat).and_then(|data| {
+            let families = group_tokens_into_families(&data.tokens, locale);
+            families
+                .into_iter()
+                .find(|fam| fam.regex_preview.eq_ignore_ascii_case(trimmed))
+                .map(|fam| {
+                    let aliases = fam.member_ids.clone();
+                    (canonical_family_id(&fam), aliases)
+                })
+        });
+
+        let sel = self.selections.entry(target_cat).or_default();
+        sel.manual_pattern = None;
+        if let Some((native_id, aliases)) = matched_native_id {
+            sel.set_state(&native_id, 1, &aliases);
+        } else if !sel
+            .custom_fragments
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(trimmed))
+        {
+            sel.custom_fragments.push(trimmed.to_owned());
+        }
+
+        self.recompile();
+        let short_label: String = label.replace('\n', " / ").chars().take(48).collect();
+        self.status_text = format!(
+            "Added '{}' from Mods / Craft ({}).",
+            short_label,
+            target_cat.label(locale)
+        );
+    }
+
     /// Saves the active category configuration and compiled pattern to `regex_presets.json`.
     pub fn save_current_preset(&mut self) {
         let sel = self
@@ -597,6 +653,12 @@ impl RegexTabState {
             }
         }
 
+        for frag in &sel.custom_fragments {
+            if !frag.trim().is_empty() {
+                want_nodes.push(literal(frag));
+            }
+        }
+
         let ast = build_vendor_combined_ast(self.mode, want_nodes, opt_nodes, excl_nodes);
         ast.map_or_else(String::new, |node| {
             compile(
@@ -694,8 +756,34 @@ impl RegexTabState {
         if self.category == RegexCategoryId::Waystone {
             root_parts.extend(waystone_condition_nodes(sel, self.locale));
         }
-        if let Some(ast) = mod_ast {
-            root_parts.push(ast);
+
+        let custom_literals: Vec<AstNode> = sel
+            .custom_fragments
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(literal)
+            .collect();
+
+        if self.mode == RegexMode::MatchAny && !custom_literals.is_empty() {
+            let mut or_items = custom_literals;
+            if let Some(ast) = mod_ast {
+                match ast {
+                    AstNode::Or(children) => or_items.extend(children),
+                    other => or_items.push(other),
+                }
+            }
+            if or_items.len() == 1 {
+                root_parts.push(or_items.pop().unwrap());
+            } else {
+                root_parts.push(regex_gen::ast::or(or_items));
+            }
+        } else {
+            if let Some(ast) = mod_ast {
+                root_parts.push(ast);
+            }
+            root_parts.extend(custom_literals);
         }
 
         let combined_ast = match root_parts.len() {

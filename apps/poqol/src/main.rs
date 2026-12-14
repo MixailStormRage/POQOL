@@ -2,6 +2,7 @@
 
 mod config;
 mod logging;
+mod mods_tab;
 mod price_check;
 mod regex_tab;
 
@@ -47,7 +48,10 @@ mod ui {
     slint::include_modules!();
 }
 
-pub use ui::{AppWindow, PriceModFilterRow, RegexModRow, RegexPresetItem, TradeListingRow};
+pub use ui::{
+    AppWindow, CraftModRow, CraftTagChip, PriceModFilterRow, RegexModRow, RegexPresetItem,
+    TradeListingRow,
+};
 
 thread_local! {
     static MAIN_TRAY: RefCell<Option<OverlayTray>> = const { RefCell::new(None) };
@@ -112,6 +116,20 @@ enum AppCommand {
     RegexApplyPreset(String),
     RegexDeletePreset(String),
     RegexStatusUpdated(String),
+    CraftCyclePool(i32),
+    CraftUseItem,
+    CraftToggleLocale,
+    CraftToggleIlvlFilter,
+    CraftSelectSource(i32),
+    CraftToggleHideBlocked,
+    CraftSelectTag(String),
+    CraftSearchChanged(String),
+    CraftToggleExpand(String),
+    CraftAddToRegex {
+        regex_fragment: String,
+        label: String,
+    },
+    CraftOpenPoe2db,
     Quit,
 }
 
@@ -158,6 +176,7 @@ struct OrchestratorState {
     ninja_status: String,
     session: Option<PriceCheckSession>,
     regex_tab: regex_tab::RegexTabState,
+    mods_tab: mods_tab::ModsTabState,
 }
 
 fn configure_slint_backend() -> anyhow::Result<()> {
@@ -269,6 +288,15 @@ fn set_window_visibility_on_ui(
 }
 
 fn push_regex_to_ui(weak_window: &Weak<AppWindow>, snapshot: regex_tab::RegexUiSnapshot) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            snapshot.apply_to(&win);
+        }
+    });
+}
+
+fn push_mods_to_ui(weak_window: &Weak<AppWindow>, snapshot: mods_tab::ModsUiSnapshot) {
     let weak = weak_window.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = weak.upgrade() {
@@ -747,6 +775,9 @@ async fn run_orchestrator(
                             "Parsed PoE 2 item"
                         );
 
+                        state.mods_tab.set_item((*item).clone());
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+
                         let dicts = state.trade_client.dictionaries_cached(item.locale);
                         if dicts.total_stat_count() == 0 {
                             spawn_dictionary_load(&state.trade_client, item.locale, &cmd_tx, true);
@@ -1217,6 +1248,73 @@ async fn run_orchestrator(
                         state.regex_tab.set_status_text(msg);
                         push_regex_to_ui(&weak_window, state.regex_tab.snapshot(false));
                     }
+                    AppCommand::CraftCyclePool(delta) => {
+                        state.mods_tab.cycle_pool(delta);
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftUseItem => {
+                        state.mods_tab.use_copied_item();
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftToggleLocale => {
+                        state.mods_tab.toggle_locale();
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftToggleIlvlFilter => {
+                        state.mods_tab.toggle_ilvl_filter();
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftSelectSource(idx) => {
+                        state.mods_tab.select_source(idx);
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftToggleHideBlocked => {
+                        state.mods_tab.toggle_hide_blocked();
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftSelectTag(tag) => {
+                        state.mods_tab.toggle_tag(&tag);
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftSearchChanged(query) => {
+                        state.mods_tab.set_search_query(query);
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftToggleExpand(key) => {
+                        state.mods_tab.toggle_expand(&key);
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
+                    AppCommand::CraftAddToRegex {
+                        regex_fragment,
+                        label,
+                    } => {
+                        state.regex_tab.add_from_mod_db(
+                            state.mods_tab.active_pool_slug(),
+                            &regex_fragment,
+                            &label,
+                            state.mods_tab.locale(),
+                        );
+                        let snap = state.regex_tab.snapshot(true);
+                        let weak = weak_window.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(win) = weak.upgrade() {
+                                snap.apply_to(&win);
+                                win.set_active_tab(2);
+                            }
+                        });
+                    }
+                    AppCommand::CraftOpenPoe2db => {
+                        let url = state.mods_tab.poe2db_url();
+                        if let Err(err) = webbrowser::open(&url) {
+                            warn!(error = %err, %url, "Failed to open PoE2DB URL in browser");
+                            state
+                                .mods_tab
+                                .set_status_text(format!("Failed to open browser: {err}"));
+                        } else {
+                            state.mods_tab.set_status_text(format!("Opened {url}"));
+                        }
+                        push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
+                    }
                     AppCommand::Quit => {
                         info!("Quit requested; shutting down PoQoL");
                         let _ = slint::invoke_from_event_loop(|| {
@@ -1637,6 +1735,75 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let tx = cmd_tx.clone();
+        window.on_craft_cycle_pool_requested(move |delta| {
+            let _ = tx.send(AppCommand::CraftCyclePool(delta));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_use_item_requested(move || {
+            let _ = tx.send(AppCommand::CraftUseItem);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_toggle_locale_requested(move || {
+            let _ = tx.send(AppCommand::CraftToggleLocale);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_toggle_ilvl_filter_requested(move || {
+            let _ = tx.send(AppCommand::CraftToggleIlvlFilter);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_select_source_requested(move |idx| {
+            let _ = tx.send(AppCommand::CraftSelectSource(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_toggle_hide_blocked_requested(move || {
+            let _ = tx.send(AppCommand::CraftToggleHideBlocked);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_select_tag_requested(move |tag| {
+            let _ = tx.send(AppCommand::CraftSelectTag(tag.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_search_edited(move |q| {
+            let _ = tx.send(AppCommand::CraftSearchChanged(q.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_toggle_expand_requested(move |key| {
+            let _ = tx.send(AppCommand::CraftToggleExpand(key.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_add_to_regex_requested(move |pat, lbl| {
+            let _ = tx.send(AppCommand::CraftAddToRegex {
+                regex_fragment: pat.to_string(),
+                label: lbl.to_string(),
+            });
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_craft_open_poe2db_requested(move || {
+            let _ = tx.send(AppCommand::CraftOpenPoe2db);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
         window.on_hide_requested(move || {
             let _ = tx.send(AppCommand::HideOverlay);
         });
@@ -1697,6 +1864,9 @@ fn main() -> anyhow::Result<()> {
     );
     regex_tab.apply_to(&window, true);
 
+    let mods_tab = mods_tab::ModsTabState::new(loaded.config.locale, &app_dir.join("mods"));
+    mods_tab.apply_to(&window);
+
     let initial_visible = loaded.config.overlay.show_on_startup;
     let initial_click_through = loaded.config.overlay.click_through_on_start;
     let orchestrator_state = OrchestratorState {
@@ -1714,6 +1884,7 @@ fn main() -> anyhow::Result<()> {
         ninja_status: "poe.ninja/poe2: syncing...".to_owned(),
         session: None,
         regex_tab,
+        mods_tab,
     };
 
     let orchestrator_handle = runtime.spawn(run_orchestrator(

@@ -1,6 +1,7 @@
 //! CLI entrypoint for `data-etl`: fetches or imports PoE 2 modifier regex bundles and
 //! validates all generated JSON catalogs against PoE 2 regex dialect constraints.
 
+mod build_mod_db;
 mod compute_regex;
 mod normalize;
 mod parse_mods_view;
@@ -163,9 +164,21 @@ async fn main() -> Result<()> {
             let dir = PathBuf::from(arg_value(&args, "--dir").unwrap_or("data/regex"));
             run_verify(&dir)
         }
+        "build-mod-db" => {
+            let out = PathBuf::from(arg_value(&args, "--out").unwrap_or("data/mods/data.bin.zst"));
+            let cache_dir =
+                PathBuf::from(arg_value(&args, "--cache").unwrap_or(".etl-cache/mod-db"));
+            let fresh = args.iter().any(|a| a == "--fresh");
+            build_mod_db::run_build_mod_db(&out, &cache_dir, fresh).await
+        }
+        "verify-mod-db" => {
+            let file =
+                PathBuf::from(arg_value(&args, "--file").unwrap_or("data/mods/data.bin.zst"));
+            build_mod_db::run_verify_mod_db(&file)
+        }
         _ => {
             bail!(
-                "Unknown subcommand '{cmd}'. Usage: data-etl [fetch|import-ref|verify] [--out dir] [--from dir] [--enrich-en]"
+                "Unknown subcommand '{cmd}'. Usage: data-etl [fetch|import-ref|verify|build-mod-db|verify-mod-db]"
             );
         }
     }
@@ -693,5 +706,90 @@ mod tests {
         assert_eq!(tokens[0].ranges, vec![vec![40.0, 60.0]]);
         compute_regexes_for_tokens(&mut tokens, "ring", Locale::En);
         assert_eq!(tokens[0].regex.en, "maximum Life");
+    }
+
+    #[test]
+    fn parses_mods_view_for_mod_db_weights_sources_and_tags() {
+        use mod_db::{ModAffix, ModSource};
+
+        let html = r#"
+        <script>
+          new ModsView({
+            normal: [
+              {
+                Name: 'Hardened',
+                Level: '45',
+                ModGenerationTypeID: '1',
+                ModFamilyList: ['LocalBaseArmourAndPercentage'],
+                DropChance: '800',
+                str: '+<span class="mod-value">(50-70)</span> to Armour<br>(30-35)% increased Armour',
+                mod_no: ['<span data-tag="defences">Defences</span>'],
+                fossil_no: ['default', 'defences'],
+              },
+            ],
+            desecrated: [
+              {
+                Name: "Amanamu's",
+                Level: '65',
+                ModGenerationTypeID: '2',
+                ModFamilyList: ['FlaskChargeGeneration'],
+                DropChance: 1,
+                str: 'Charms gain <span class="mod-value">(0.1-0.2)</span> charges per Second',
+                mod_no: ['<span data-tag="charm">Charm</span>'],
+                fossil_no: ['amanamu_mod', 'unveiled_mod'],
+              },
+            ],
+            essence: [
+              {
+                Name: '<a href="Lesser_Essence">Lesser Essence of the Body</a>',
+                Level: '16',
+                ModGenerationTypeID: '1',
+                ModFamilyList: ['IncreasedLife'],
+                DropChance: 0,
+                str: '+<span class="mod-value">(30-39)</span> to maximum Life',
+                mod_no: ['<span data-tag="life">Life</span>'],
+                fossil_no: ['life'],
+              },
+            ],
+            corrupted: [
+              {
+                Name: 'CorruptionIncreasedLife1',
+                Level: '1',
+                ModGenerationTypeID: '5',
+                ModFamilyList: ['IncreasedLife'],
+                DropChance: 1,
+                str: '+<span class="mod-value">(30-40)</span> to maximum Life',
+                mod_no: [],
+                fossil_no: ['life'],
+              },
+            ],
+          });
+        </script>"#;
+
+        let parsed = build_mod_db::parse_mods_view_pool(html);
+        assert_eq!(parsed.len(), 4);
+
+        let hybrid = &parsed[0];
+        assert_eq!(hybrid.affix, ModAffix::Prefix);
+        assert_eq!(hybrid.source, ModSource::Base);
+        assert_eq!(hybrid.mod_group, "LocalBaseArmourAndPercentage");
+        assert_eq!(hybrid.weight, 800);
+        assert_eq!(hybrid.ilvl, 45);
+        assert!(hybrid.text.contains('\n'));
+        assert_eq!(hybrid.tags, vec!["defences"]);
+
+        let desc = &parsed[1];
+        assert_eq!(desc.affix, ModAffix::Suffix);
+        assert_eq!(desc.source, ModSource::Desecrated);
+        assert!(desc.tags.contains(&"amanamu".to_owned()));
+        assert!(!desc.tags.iter().any(|t| t == "unveiled_mod"));
+
+        let ess = &parsed[2];
+        assert_eq!(ess.source, ModSource::Essence);
+        assert_eq!(ess.name, "Lesser Essence of the Body");
+
+        let corr = &parsed[3];
+        assert_eq!(corr.affix, ModAffix::CorruptedImplicit);
+        assert_eq!(corr.source, ModSource::Corrupted);
     }
 }

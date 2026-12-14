@@ -46,6 +46,26 @@ export struct RegexPresetItem {
     builtin: bool,
 }
 
+export struct CraftModRow {
+    mod-group: string,
+    source-badge: string,
+    source-kind: int, // 0=Base, 1=Desecrated, 2=Essence, 3=Corrupted, 4=Breach
+    tier-badge: string,
+    weight-text: string,
+    label: string,
+    tags-text: string,
+    regex-fragment: string,
+    blocked: bool,
+    expanded: bool,
+    tier-lines: string,
+}
+
+export struct CraftTagChip {
+    tag: string,
+    label: string,
+    active: bool,
+}
+
 component FilterPillButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
@@ -261,6 +281,191 @@ component SectionCard inherits Rectangle {
     }
 }
 
+component CraftModListColumn inherits SectionCard {
+    in property <[CraftModRow]> rows: [];
+    callback toggle-expand-requested(string);
+    callback add-to-regex-requested(string, string);
+
+    min-height: 160px;
+    vertical-stretch: 1;
+
+    ListView {
+        vertical-stretch: 1;
+
+        for row in root.rows: Rectangle {
+            min-height: 46px;
+            border-radius: 4px;
+            border-width: 1px;
+            background: row.blocked ? #221916ee : #13110eee;
+            border-color: row.blocked ? #734832 : #282118;
+
+            VerticalLayout {
+                padding: 5px;
+                spacing: 3px;
+
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    // Source badge
+                    Rectangle {
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        background: row.source-kind == 1
+                            ? #1d2e1b
+                            : (row.source-kind == 2
+                                ? #1a2736
+                                : (row.source-kind == 3
+                                    ? #361919
+                                    : (row.source-kind == 4 ? #2b1d36 : #241e16)));
+                        border-color: row.source-kind == 1
+                            ? #4e8c48
+                            : (row.source-kind == 2
+                                ? #4675a6
+                                : (row.source-kind == 3
+                                    ? #9c4040
+                                    : (row.source-kind == 4 ? #7d4ea3 : #3f3426)));
+
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+
+                            Text {
+                                text: row.source-badge;
+                                color: row.source-kind == 1
+                                    ? #9be094
+                                    : (row.source-kind == 2
+                                        ? #98c7f7
+                                        : (row.source-kind == 3
+                                            ? #f29d9d
+                                            : (row.source-kind == 4 ? #d7aef7 : #c4b596)));
+                                font-size: 9px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: row.tier-badge;
+                        color: #dfcf99;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    if row.weight-text != "": Text {
+                        text: row.weight-text;
+                        color: #8f826c;
+                        font-size: 9.5px;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    if row.blocked: Text {
+                        text: "ON ITEM";
+                        color: #e68a65;
+                        font-size: 9px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    if row.regex-fragment != "": Rectangle {
+                        height: 17px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        background: reg_touch.has-hover ? #2e4a29 : #1e301b;
+                        border-color: #5b994f;
+
+                        reg_touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.add-to-regex-requested(row.regex-fragment, row.label);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 5px;
+                            padding-right: 5px;
+
+                            Text {
+                                text: "+ Regex";
+                                color: #b5f0a5;
+                                font-size: 9px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Clickable description + tags to expand/collapse tiers
+                Rectangle {
+                    border-radius: 3px;
+                    background: row_touch.has-hover ? #1d1813 : transparent;
+
+                    row_touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.toggle-expand-requested(row.mod-group);
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+
+                        Text {
+                            text: row.label;
+                            color: row.blocked ? #a69583 : #f0e6d2;
+                            font-size: 10.5px;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.tags-text;
+                                color: #7e725e;
+                                font-size: 9px;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: row.expanded ? "▲" : "▼";
+                                color: #9c8c70;
+                                font-size: 9px;
+                            }
+                        }
+                    }
+                }
+
+                if row.expanded && row.tier-lines != "": Rectangle {
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: #30271c;
+                    background: #0d0b09;
+
+                    HorizontalLayout {
+                        padding: 4px;
+
+                        Text {
+                            text: row.tier-lines;
+                            color: #bfb297;
+                            font-size: 9.5px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Path of Quality of Life (PoQoL)";
     no-frame: true;
@@ -270,7 +475,7 @@ export component AppWindow inherits Window {
     height: 740px;
 
     in property <string> app-version: "0.1.0";
-    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Price Check, 2 = Regex
+    in-out property <int> active-tab: 0; // 0 = Troubleshooting, 1 = Price Check, 2 = Regex, 3 = Mods / Craft
     in property <bool> click-through: false;
     in property <bool> follow-game-focus: true;
 
@@ -368,6 +573,25 @@ export component AppWindow inherits Window {
     in property <string> regex-status-text: "";
     in property <[RegexPresetItem]> regex-presets: [];
 
+    // Stage 5 Local Modifier Database (Mods / Craft) properties
+    in property <string> craft-pool-title: "Bows";
+    in property <string> craft-item-subtitle: "Copy an item in PoE 2 or browse pools manually";
+    in property <bool> craft-locale-ru: true;
+    in property <string> craft-prefixes-slot-text: "Prefixes: 0/3";
+    in property <bool> craft-prefixes-has-free: true;
+    in property <string> craft-suffixes-slot-text: "Suffixes: 0/3";
+    in property <bool> craft-suffixes-has-free: true;
+    in property <string> craft-ilvl-text: "iLvl: All";
+    in property <bool> craft-filter-ilvl: true;
+    in property <int> craft-source-filter: 0; // 0=All, 1=Base, 2=Desecrated, 3=Essence, 4=Corrupted
+    in property <bool> craft-hide-blocked: false;
+    in property <[CraftTagChip]> craft-tags: [];
+    in property <string> craft-prefixes-heading: "PREFIXES (0)";
+    in property <string> craft-suffixes-heading: "SUFFIXES (0)";
+    in property <[CraftModRow]> craft-prefixes: [];
+    in property <[CraftModRow]> craft-suffixes: [];
+    in property <string> craft-status-text: "";
+
     callback drag-window-requested();
     callback toggle-click-through-requested();
     callback toggle-follow-focus-requested();
@@ -407,6 +631,19 @@ export component AppWindow inherits Window {
     callback regex-save-preset-requested();
     callback regex-apply-preset-requested(string);
     callback regex-delete-preset-requested(string);
+
+    // Stage 5 Mods / Craft callbacks
+    callback craft-cycle-pool-requested(int);
+    callback craft-use-item-requested();
+    callback craft-toggle-locale-requested();
+    callback craft-toggle-ilvl-filter-requested();
+    callback craft-select-source-requested(int);
+    callback craft-toggle-hide-blocked-requested();
+    callback craft-select-tag-requested(string);
+    callback craft-search-edited(string);
+    callback craft-toggle-expand-requested(string);
+    callback craft-add-to-regex-requested(string, string);
+    callback craft-open-poe2db-requested();
 
     Rectangle {
         x: 4px;
@@ -526,6 +763,14 @@ export component AppWindow inherits Window {
                         selected: root.active-tab == 2;
                         clicked => {
                             root.active-tab = 2;
+                        }
+                    }
+
+                    TabButton {
+                        label: root.has-parsed-item ? "Mods / Craft •" : "Mods / Craft";
+                        selected: root.active-tab == 3;
+                        clicked => {
+                            root.active-tab = 3;
                         }
                     }
                 }
@@ -2090,6 +2335,280 @@ export component AppWindow inherits Window {
                         font-size: 10.5px;
                         overflow: elide;
                     }
+                }
+            }
+
+            // Tab 3: Local Modifier Database (Mods / Craft)
+            if root.active-tab == 3: VerticalLayout {
+                spacing: 6px;
+                vertical-stretch: 1;
+
+                // Header card: pool selector, item summary, slots & PoE2DB button
+                SectionCard {
+                    heading: "POOL & AFFIX SLOTS";
+
+                    HorizontalLayout {
+                        spacing: 4px;
+
+                        FilterPillButton {
+                            width: 24px;
+                            label: "◀";
+                            clicked => { root.craft-cycle-pool-requested(-1); }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 1px;
+
+                            Text {
+                                text: root.craft-pool-title;
+                                color: #dfcf99;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.craft-item-subtitle;
+                                color: #9e9178;
+                                font-size: 10px;
+                                overflow: elide;
+                            }
+                        }
+
+                        FilterPillButton {
+                            width: 24px;
+                            label: "▶";
+                            clicked => { root.craft-cycle-pool-requested(1); }
+                        }
+
+                        if root.has-parsed-item: FilterPillButton {
+                            width: 44px;
+                            label: "Item";
+                            active: true;
+                            clicked => { root.craft-use-item-requested(); }
+                        }
+
+                        FilterPillButton {
+                            width: 34px;
+                            label: root.craft-locale-ru ? "RU" : "EN";
+                            active: true;
+                            clicked => { root.craft-toggle-locale-requested(); }
+                        }
+
+                        ActionButton {
+                            height: 24px;
+                            label: "PoE2DB ↗";
+                            clicked => { root.craft-open-poe2db-requested(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 5px;
+
+                        StatusPill {
+                            label: root.craft-prefixes-slot-text;
+                            active: root.craft-prefixes-has-free;
+                            inactive-bg: #3b2d12;
+                            inactive-border: #c89b38;
+                            inactive-fg: #f5d37f;
+                        }
+
+                        StatusPill {
+                            label: root.craft-suffixes-slot-text;
+                            active: root.craft-suffixes-has-free;
+                            inactive-bg: #3b2d12;
+                            inactive-border: #c89b38;
+                            inactive-fg: #f5d37f;
+                        }
+
+                        FilterPillButton {
+                            label: root.craft-ilvl-text;
+                            active: root.craft-filter-ilvl;
+                            clicked => { root.craft-toggle-ilvl-filter-requested(); }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: "Approx. weights";
+                            color: #827662;
+                            font-size: 9.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Filter controls: search, source pills, hide-on-item, tag chips
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    Rectangle {
+                        height: 24px;
+                        horizontal-stretch: 1;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: craft_search_input.has-focus ? #c8a85c : #3f3426;
+                        background: #120f0c;
+
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 5px;
+                            spacing: 4px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                craft_search_input := TextInput {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    color: #f2dfb0;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    edited => {
+                                        root.craft-search-edited(self.text);
+                                    }
+                                }
+
+                                if craft_search_input.text == "" && !craft_search_input.has-focus: Text {
+                                    text: "Filter mods/tags...";
+                                    color: #635847;
+                                    font-size: 10.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if craft_search_input.text != "": Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 3px;
+                                background: craft_clear_touch.has-hover ? #33291d : transparent;
+
+                                craft_clear_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        craft_search_input.text = "";
+                                        root.craft-search-edited("");
+                                    }
+                                }
+
+                                Text {
+                                    text: "×";
+                                    color: #c8a85c;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    FilterPillButton {
+                        width: 32px;
+                        label: "All";
+                        active: root.craft-source-filter == 0;
+                        clicked => { root.craft-select-source-requested(0); }
+                    }
+                    FilterPillButton {
+                        width: 40px;
+                        label: "Base";
+                        active: root.craft-source-filter == 1;
+                        clicked => { root.craft-select-source-requested(1); }
+                    }
+                    FilterPillButton {
+                        width: 40px;
+                        label: "Desc";
+                        active: root.craft-source-filter == 2;
+                        clicked => { root.craft-select-source-requested(2); }
+                    }
+                    FilterPillButton {
+                        width: 34px;
+                        label: "Ess";
+                        active: root.craft-source-filter == 3;
+                        clicked => { root.craft-select-source-requested(3); }
+                    }
+                    FilterPillButton {
+                        width: 38px;
+                        label: "Corr";
+                        active: root.craft-source-filter == 4;
+                        clicked => { root.craft-select-source-requested(4); }
+                    }
+                    FilterPillButton {
+                        width: 62px;
+                        label: root.craft-hide-blocked ? "Avail Only" : "Show All";
+                        active: root.craft-hide-blocked;
+                        clicked => { root.craft-toggle-hide-blocked-requested(); }
+                    }
+                }
+
+                // Dynamic tag chips
+                if root.craft-tags.length > 0: HorizontalLayout {
+                    spacing: 4px;
+                    height: 24px;
+
+                    Text {
+                        text: "Tags:";
+                        color: #a8997e;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+
+                    Flickable {
+                        horizontal-stretch: 1;
+                        height: 24px;
+                        content-width: craft_tags_row.preferred-width;
+                        content-height: 24px;
+                        interactive: true;
+
+                        craft_tags_row := HorizontalLayout {
+                            spacing: 4px;
+
+                            for chip in root.craft-tags: FilterPillButton {
+                                label: chip.label;
+                                active: chip.active;
+                                clicked => { root.craft-select-tag-requested(chip.tag); }
+                            }
+                        }
+                    }
+                }
+
+                // Two columns: Prefixes | Suffixes
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 6px;
+
+                    CraftModListColumn {
+                        horizontal-stretch: 1;
+                        heading: root.craft-prefixes-heading;
+                        rows: root.craft-prefixes;
+                        toggle-expand-requested(grp) => {
+                            root.craft-toggle-expand-requested(grp);
+                        }
+                        add-to-regex-requested(pat, lbl) => {
+                            root.craft-add-to-regex-requested(pat, lbl);
+                        }
+                    }
+
+                    CraftModListColumn {
+                        horizontal-stretch: 1;
+                        heading: root.craft-suffixes-heading;
+                        rows: root.craft-suffixes;
+                        toggle-expand-requested(grp) => {
+                            root.craft-toggle-expand-requested(grp);
+                        }
+                        add-to-regex-requested(pat, lbl) => {
+                            root.craft-add-to-regex-requested(pat, lbl);
+                        }
+                    }
+                }
+
+                if root.craft-status-text != "": Text {
+                    text: root.craft-status-text;
+                    color: #b8aa90;
+                    font-size: 10.5px;
+                    overflow: elide;
                 }
             }
 

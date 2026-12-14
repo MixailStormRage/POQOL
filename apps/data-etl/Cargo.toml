@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 core-types.workspace = true
+mod-db.workspace = true
 regex-gen.workspace = true
 reqwest.workspace = true
 scraper.workspace = true

@@ -11,19 +11,12 @@ pub struct ExtractedSegment {
     pub values: Vec<f64>,
 }
 
-/// Splits an HTML fragment on `<br>` tags and extracts plain text per segment.
+/// Strips HTML tags and decodes HTML entities into trimmed plain text.
 #[must_use]
-pub fn extract_segments_from_html(fragment_html: &str) -> Vec<ExtractedSegment> {
-    let mut normalized_breaks = fragment_html
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("<BR>", "\n")
-        .replace("<br>", "\n");
-
-    // Remove remaining HTML tags cleanly via lightweight scanner.
-    let mut plain = String::with_capacity(normalized_breaks.len());
+pub fn strip_html_tags(fragment_html: &str) -> String {
+    let mut plain = String::with_capacity(fragment_html.len());
     let mut in_tag = false;
-    for ch in normalized_breaks.drain(..) {
+    for ch in fragment_html.chars() {
         match ch {
             '<' => in_tag = true,
             '>' => in_tag = false,
@@ -31,8 +24,19 @@ pub fn extract_segments_from_html(fragment_html: &str) -> Vec<ExtractedSegment> 
             _ => {}
         }
     }
+    decode_html_entities(&plain).trim().to_owned()
+}
 
-    let decoded = decode_html_entities(&plain);
+/// Splits an HTML fragment on `<br>` tags and extracts plain text per segment.
+#[must_use]
+pub fn extract_segments_from_html(fragment_html: &str) -> Vec<ExtractedSegment> {
+    let normalized_breaks = fragment_html
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("<BR>", "\n")
+        .replace("<br>", "\n");
+
+    let decoded = strip_html_tags(&normalized_breaks);
     decoded
         .lines()
         .map(str::trim)

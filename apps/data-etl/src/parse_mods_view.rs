@@ -243,7 +243,7 @@ pub fn parse_type_b_page(html: &str, category: &str, locale: Locale) -> Vec<Game
     out
 }
 
-fn extract_mods_view_slice(html: &str) -> Option<&str> {
+pub(crate) fn extract_mods_view_slice(html: &str) -> Option<&str> {
     let marker_idx = html.find("new ModsView")?;
     let after = &html[marker_idx..];
     let brace_rel = after.find('{')?;
@@ -287,7 +287,7 @@ fn extract_mods_view_slice(html: &str) -> Option<&str> {
     None
 }
 
-fn extract_tags_from_mod_no(badges: &[String]) -> Vec<String> {
+pub(crate) fn extract_tags_from_mod_no(badges: &[String]) -> Vec<String> {
     let mut tags = Vec::new();
     for html in badges {
         if let Some((_, rest)) = html.split_once("data-tag=\"")

@@ -8,8 +8,14 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-serde_json.workspace = true
+core-types.workspace = true
+postcard.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+item-parser.workspace = true
 
 [lints]
 workspace = true

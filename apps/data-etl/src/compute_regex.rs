@@ -98,7 +98,7 @@ pub fn compute_optimization_table(
     table
 }
 
-fn find_minimal_unique_substring(
+pub(crate) fn find_minimal_unique_substring(
     template: &str,
     own_family: &str,
     all_texts: &[(String, String)],
