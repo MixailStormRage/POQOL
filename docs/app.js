@@ -2,12 +2,13 @@ const fallbackRelease = {
   version: "1.0.1-beta",
   tag: "v1.0.1-beta",
   assetName: "poqol-v1.0.1-beta-windows-x64.zip",
+  isExe: false,
   zipUrl:
     "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip",
   shaUrl:
     "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip.sha256",
   releaseUrl: "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.1-beta",
-  sizeBytes: 10932122,
+  sizeBytes: 10930562,
 };
 
 let activeRelease = { ...fallbackRelease };
@@ -27,6 +28,7 @@ const translations = {
     ctaDownload: "Download for Windows",
     ctaReleases: "All Releases",
     releaseLatestPrefix: "Latest:",
+    releaseExePrefix: "Portable .exe:",
     releaseSizePrefix: "Portable ZIP:",
     releasePlatform: "Windows 10 / 11 (x64)",
     releasePortable: "No Installer Needed",
@@ -77,9 +79,9 @@ const translations = {
     howTitle: "How PoQoL works in practice",
     howSub:
       "No account logins required, no memory reading, and under a minute from download to your first price check.",
-    step1Title: "Extract & Launch",
+    step1Title: "Download & Launch",
     step1Desc:
-      "Unzip poqol.exe anywhere and start Path of Exile 2 in Windowed Fullscreen or Windowed mode. PoQoL sits silently in the tray (~25–50 MB RAM) and auto-hides when you switch away from the game.",
+      "Download poqol.exe directly and start Path of Exile 2 in Windowed Fullscreen or Windowed mode. PoQoL sits silently in the tray (~25–50 MB RAM) and auto-hides when you switch away from the game.",
     step2Title: "Price Check (Ctrl+D)",
     step2Desc:
       "Hover an item in-game and press Ctrl+D. PoQoL reads the clipboard text, scales Q20 stats, queries poe.ninja and Trade2, and lets you click any listing to compare mods and stat deltas side-by-side.",
@@ -99,7 +101,7 @@ const translations = {
     cmpRow1Poqol: "~25–50 MB RAM, native binary",
     cmpRow1Alt: "150–350+ MB RAM (bundled browser runtime)",
     cmpRow2Name: "Distribution",
-    cmpRow2Poqol: "Portable .exe ZIP, no installer or background agents",
+    cmpRow2Poqol: "Standalone poqol.exe, no installer or background agents",
     cmpRow2Alt: "Large installers, Overwolf platform, or auto-start services",
     cmpRow3Name: "EN & RU Clients",
     cmpRow3Poqol: "First-class RU & EN parser, regex & mod DB",
@@ -114,12 +116,12 @@ const translations = {
     cmpRow6Poqol: "Built directly into the overlay (offline)",
     cmpRow6Alt: "Requires separate browser tools (poe2db / regex sites)",
     dlSectionTitle: "Download PoQoL for Windows",
-    dlSectionSub: "Ready-to-run portable archive — extract anywhere and launch poqol.exe.",
+    dlSectionSub: "Ready-to-run standalone executable — download poqol.exe and launch it anywhere.",
     dlPanelHeading: "Portable Windows Release",
     req1: "<strong>OS:</strong> Windows 10 or Windows 11 (x64)",
     req2: "<strong>Game Display Mode:</strong> <strong>Windowed Fullscreen</strong> or <strong>Windowed</strong> (exclusive fullscreen blocks overlays on Windows)",
     reqSafe: "<strong>GGG ToS Safe:</strong> Clipboard &amp; read-only <code>Client.txt</code>, no memory access",
-    panelDownloadBtn: "Download Portable ZIP",
+    panelDownloadBtn: "Download poqol.exe",
     shaLinkText: "SHA-256 Checksum ↗",
     hotkeysHeading: "Default Hotkeys & Source Build",
     hkPrice: "Price Check item",
@@ -154,6 +156,7 @@ const translations = {
     ctaDownload: "Скачать для Windows",
     ctaReleases: "Все релизы",
     releaseLatestPrefix: "Актуальная версия:",
+    releaseExePrefix: "Портативный .exe:",
     releaseSizePrefix: "Архив ZIP:",
     releasePlatform: "Windows 10 / 11 (x64)",
     releasePortable: "Без установки",
@@ -204,9 +207,9 @@ const translations = {
     howTitle: "Как PoQoL работает на практике",
     howSub:
       "Не требует авторизации, не лезет в память игры и готов к работе меньше чем за минуту после скачивания.",
-    step1Title: "Распакуйте и запустите",
+    step1Title: "Скачайте и запустите",
     step1Desc:
-      "Извлеките poqol.exe в любую папку и запустите PoE 2 в режиме Windowed Fullscreen или Windowed. Оверлей работает в трее (~25–50 МБ RAM) и сам скрывается вне игры.",
+      "Скачайте poqol.exe и запустите PoE 2 в режиме Windowed Fullscreen или Windowed. Оверлей работает в трее (~25–50 МБ RAM) и сам скрывается вне игры.",
     step2Title: "Проверяйте цену (Ctrl+D)",
     step2Desc:
       "Наведите на предмет и нажмите Ctrl+D. PoQoL разберёт текст, посчитает Q20, покажет цену poe.ninja / Trade2 и откроет мини-карточку чужого лота по клику для сравнения с вашим.",
@@ -226,7 +229,7 @@ const translations = {
     cmpRow1Poqol: "~25–50 МБ RAM, нативный бинарник",
     cmpRow1Alt: "150–350+ МБ RAM (встроенный браузерный движок)",
     cmpRow2Name: "Распространение",
-    cmpRow2Poqol: "Портативный ZIP с одним .exe, без служб и рекламы",
+    cmpRow2Poqol: "Один файл poqol.exe без установщика, служб и рекламы",
     cmpRow2Alt: "Крупные установщики, Overwolf или фоновые агенты",
     cmpRow3Name: "Поддержка RU и EN",
     cmpRow3Poqol: "Нативный парсинг, база модов и regex для RU/EN",
@@ -241,12 +244,12 @@ const translations = {
     cmpRow6Poqol: "Встроены прямо в оверлей (работают офлайн)",
     cmpRow6Alt: "Нужны отдельные сайты в браузере (poe2db / regex)",
     dlSectionTitle: "Скачать PoQoL для Windows",
-    dlSectionSub: "Готовый портативный архив — распакуйте в любую папку и запустите poqol.exe.",
+    dlSectionSub: "Готовый портативный .exe — скачайте и запустите из любой папки без установки.",
     dlPanelHeading: "Портативная сборка Windows",
     req1: "<strong>ОС:</strong> Windows 10 или Windows 11 (x64)",
     req2: "<strong>Режим экрана в игре:</strong> <strong>Windowed Fullscreen</strong> или <strong>Windowed</strong> (эксклюзивный fullscreen блокирует оверлеи)",
     reqSafe: "<strong>Правила GGG:</strong> Только буфер обмена и чтение <code>Client.txt</code>, без доступа к памяти",
-    panelDownloadBtn: "Скачать портативный ZIP",
+    panelDownloadBtn: "Скачать poqol.exe",
     shaLinkText: "Контрольная сумма SHA-256 ↗",
     hotkeysHeading: "Горячие клавиши и сборка из кода",
     hkPrice: "Прайс-чек предмета",
@@ -313,7 +316,8 @@ function applyReleaseLinksAndMeta() {
   const sizeEl = document.getElementById("release-size");
   if (sizeEl && activeRelease.sizeBytes > 0) {
     const unit = currentLang === "ru" ? "МБ" : "MB";
-    sizeEl.textContent = `${dict.releaseSizePrefix} ~${mb} ${unit}`;
+    const prefix = activeRelease.isExe ? dict.releaseExePrefix : dict.releaseSizePrefix;
+    sizeEl.textContent = `${prefix} ~${mb} ${unit}`;
   }
 }
 
@@ -361,24 +365,30 @@ async function fetchLatestRelease() {
       (r) =>
         !r.draft &&
         Array.isArray(r.assets) &&
-        r.assets.some((a) => a.name.endsWith(".zip") && !a.name.endsWith(".sha256"))
+        r.assets.some(
+          (a) => !a.name.endsWith(".sha256") && (a.name.endsWith(".exe") || a.name.endsWith(".zip"))
+        )
     );
     if (!latest) return;
 
-    const zipAsset = latest.assets.find(
-      (a) => a.name.endsWith(".zip") && !a.name.endsWith(".sha256")
-    );
-    const shaAsset = latest.assets.find((a) => a.name.endsWith(".zip.sha256"));
-    if (!zipAsset) return;
+    const downloadAsset =
+      latest.assets.find((a) => a.name.endsWith(".exe") && !a.name.endsWith(".sha256")) ||
+      latest.assets.find((a) => a.name.endsWith(".zip") && !a.name.endsWith(".sha256"));
+    if (!downloadAsset) return;
+
+    const shaAsset =
+      latest.assets.find((a) => a.name === `${downloadAsset.name}.sha256`) ||
+      latest.assets.find((a) => a.name.endsWith(".sha256"));
 
     activeRelease = {
       version: latest.name || latest.tag_name,
       tag: latest.tag_name,
-      assetName: zipAsset.name,
-      zipUrl: zipAsset.browser_download_url,
+      assetName: downloadAsset.name,
+      isExe: downloadAsset.name.endsWith(".exe"),
+      zipUrl: downloadAsset.browser_download_url,
       shaUrl: shaAsset ? shaAsset.browser_download_url : fallbackRelease.shaUrl,
       releaseUrl: latest.html_url || fallbackRelease.releaseUrl,
-      sizeBytes: zipAsset.size || fallbackRelease.sizeBytes,
+      sizeBytes: downloadAsset.size || fallbackRelease.sizeBytes,
     };
     applyReleaseLinksAndMeta();
   } catch {

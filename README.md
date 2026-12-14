@@ -31,7 +31,7 @@
 | Feature | PoQoL (Rust + Slint) | Electron / Overwolf Overlays |
 | :--- | :--- | :--- |
 | **Memory Footprint** | **~25–50 MB RAM** (native UI + static binary) | 150–350+ MB RAM (bundled Chromium / Overwolf runtime) |
-| **Installation** | **Single portable `.exe`** — extract and run | Heavy installers, background services, or ad-supported clients |
+| **Installation** | **Single portable `.exe`** — download and run | Heavy installers, background services, or ad-supported clients |
 | **Client Language Support** | **Native EN & RU** item parsing, mod pools, and regex | Often English-only or partial machine-translated overlays |
 | **Price Check & Item Compare** | `poe.ninja/poe2` + Trade2 + **floating listing comparison card** | Often opens external browser or lacks direct stat deltas |
 | **Rate-Limit Protection** | **Persistent `rate_limit_state.json`**, 45s query cache, `Load +10` pagination, cooldown timer | Easy to trigger 10-minute GGG API bans on rapid `Ctrl+D` checks |
@@ -42,7 +42,7 @@
 
 ## How It Works (Quick Start)
 
-1. **Download & Extract:** Grab the latest portable archive `poqol-*-windows-x64.zip` from the [**Website**](https://poqol.msrfoundry.ru/) or [**GitHub Releases**](https://github.com/MixailStormRage/POQOL/releases) and extract `poqol.exe` into any folder.
+1. **Download `poqol.exe`:** Grab **`poqol.exe`** (or the `.zip` archive on earlier releases) from the [**Website**](https://poqol.msrfoundry.ru/) or [**GitHub Releases**](https://github.com/MixailStormRage/POQOL/releases) and place it in any folder.
 2. **Display Mode:** Run **Path of Exile 2** in **Windowed Fullscreen** or **Windowed** mode *(exclusive fullscreen on Windows blocks third-party overlays)*.
 3. **Launch `poqol.exe`:** Hover any item in-game and press **`Ctrl+D`** — the no-activate overlay reads the copied item text via clipboard and displays live pricing without stealing game focus.
 

@@ -151,13 +151,19 @@ pub fn evaluate_releases_json(
     };
 
     let has_update = is_newer_release(current_tag, &rel.tag_name);
-    let zip_asset = rel
+    let selected_asset = rel
         .assets
-        .into_iter()
-        .find(|a| a.name.ends_with(".zip") && !a.name.ends_with(".sha256"));
+        .iter()
+        .find(|a| a.name.ends_with(".exe") && !a.name.ends_with(".sha256"))
+        .or_else(|| {
+            rel.assets
+                .iter()
+                .find(|a| a.name.ends_with(".zip") && !a.name.ends_with(".sha256"))
+        })
+        .map(|a| (a.name.clone(), a.browser_download_url.clone(), a.size));
 
-    let (asset_name, asset_url, asset_size_bytes) = match zip_asset {
-        Some(a) => (Some(a.name), Some(a.browser_download_url), Some(a.size)),
+    let (asset_name, asset_url, asset_size_bytes) = match selected_asset {
+        Some((name, url, size)) => (Some(name), Some(url), Some(size)),
         None => (None, None, None),
     };
 
@@ -212,7 +218,7 @@ pub async fn check_latest_release(user_agent: &str) -> Result<UpdateCheckOutcome
     evaluate_releases_json(&body, CURRENT_RELEASE_TAG)
 }
 
-/// Downloads a release `.zip` archive into `%LOCALAPPDATA%\PoQoL\updates\{asset_name}`.
+/// Downloads a release executable or archive into `%LOCALAPPDATA%\PoQoL\updates\{asset_name}`.
 pub async fn download_release_asset(
     url: &str,
     asset_name: &str,
@@ -277,46 +283,65 @@ mod tests {
 
     #[test]
     fn evaluates_github_releases_json_payload() {
-        let json = r#"[
+        let exe_json = r#"[
           {
-            "tag_name": "v1.0-beta",
-            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0-beta",
+            "tag_name": "v1.0.2-beta",
+            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.2-beta",
             "draft": false,
             "assets": [
               {
-                "name": "poqol-v1.0-beta-windows-x64.zip",
-                "browser_download_url": "https://example.invalid/v1.0-beta.zip",
-                "size": 10485760
+                "name": "poqol.exe.sha256",
+                "browser_download_url": "https://example.invalid/poqol.exe.sha256",
+                "size": 76
               },
               {
-                "name": "poqol-v1.0-beta-windows-x64.zip.sha256",
-                "browser_download_url": "https://example.invalid/v1.0-beta.zip.sha256",
-                "size": 100
+                "name": "poqol.exe",
+                "browser_download_url": "https://example.invalid/poqol.exe",
+                "size": 25880064
               }
             ]
           },
           {
-            "tag_name": "v0.1.0-stage6",
-            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v0.1.0-stage6",
+            "tag_name": "v1.0.1-beta",
+            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.1-beta",
             "draft": false,
             "assets": []
           }
         ]"#;
 
-        let out = evaluate_releases_json(json, "v0.1.0-stage6").unwrap();
+        let out = evaluate_releases_json(exe_json, "v1.0.1-beta").unwrap();
         assert!(out.has_update);
-        assert_eq!(out.latest_tag, "v1.0-beta");
-        assert_eq!(
-            out.asset_name.as_deref(),
-            Some("poqol-v1.0-beta-windows-x64.zip")
-        );
+        assert_eq!(out.latest_tag, "v1.0.2-beta");
+        assert_eq!(out.asset_name.as_deref(), Some("poqol.exe"));
         assert_eq!(
             out.asset_url.as_deref(),
-            Some("https://example.invalid/v1.0-beta.zip")
+            Some("https://example.invalid/poqol.exe")
         );
 
-        let same = evaluate_releases_json(json, "v1.0-beta").unwrap();
+        let same = evaluate_releases_json(exe_json, "v1.0.2-beta").unwrap();
         assert!(!same.has_update);
-        assert_eq!(same.latest_tag, "v1.0-beta");
+        assert_eq!(same.latest_tag, "v1.0.2-beta");
+
+        // Legacy `.zip` releases still resolve cleanly as fallback.
+        let zip_json = r#"[
+          {
+            "tag_name": "v1.0.1-beta",
+            "html_url": "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.1-beta",
+            "draft": false,
+            "assets": [
+              {
+                "name": "poqol-v1.0.1-beta-windows-x64.zip",
+                "browser_download_url": "https://example.invalid/v1.0.1-beta.zip",
+                "size": 10930562
+              }
+            ]
+          }
+        ]"#;
+        let legacy = evaluate_releases_json(zip_json, "v1.0-beta").unwrap();
+        assert!(legacy.has_update);
+        assert_eq!(
+            legacy.asset_name.as_deref(),
+            Some("poqol-v1.0.1-beta-windows-x64.zip")
+        );
     }
 }
