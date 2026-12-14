@@ -21,8 +21,7 @@ regex-gen = { path = "crates/regex-gen" }
 trade-client = { path = "crates/trade-client" }
 win-platform = { path = "crates/win-platform" }
 mod-db = { path = "crates/mod-db" }
-# Planned crate wiring (uncomment as each stage is connected in apps/poqol):
-# log-watcher = { path = "crates/log-watcher" }
+log-watcher = { path = "crates/log-watcher" }
 
 # UI (Slint)
 slint = { version = "1.19.1", default-features = false, features = [

@@ -13,7 +13,9 @@ use tracing::{debug, warn};
 
 use crate::PlatformError;
 use crate::game_window::{find_game_window, focus_game_window};
-use crate::input::{send_copy_item_shortcut, send_search_paste_shortcut};
+use crate::input::{
+    send_chat_paste_and_enter, send_copy_item_shortcut, send_search_paste_shortcut,
+};
 
 const POE_ITEM_HEADERS: &[&str] = &["Item Class: ", "Rarity: ", "Класс предмета: ", "Редкость: "];
 
@@ -85,6 +87,38 @@ pub fn paste_search_text_to_game(text: &str) -> Result<bool, PlatformError> {
     focus_game_window(game.hwnd)?;
     thread::sleep(Duration::from_millis(45));
     send_search_paste_shortcut()?;
+    Ok(true)
+}
+
+/// Sends a single chat command or reply (`Enter -> Ctrl+V -> Enter`) into Path of Exile 2,
+/// preserving the user's clipboard contents when PoE 2 is running.
+///
+/// If PoE 2 is not running, writes `command` to the clipboard for manual pasting and returns `Ok(false)`.
+pub fn send_chat_command_to_game(command: &str) -> Result<bool, PlatformError> {
+    let Some(game) = find_game_window() else {
+        write_clipboard_text(command)?;
+        return Ok(false);
+    };
+
+    let mut clipboard = Clipboard::new()
+        .map_err(|err| PlatformError::Clipboard(format!("failed to open clipboard: {err}")))?;
+    let saved_text = clipboard.get_text().ok();
+    let guard = ClipboardRestoreGuard {
+        clipboard: &mut clipboard,
+        saved_text,
+        restore: true,
+    };
+
+    guard
+        .clipboard
+        .set_text(command.to_owned())
+        .map_err(|err| PlatformError::Clipboard(format!("failed to write chat command: {err}")))?;
+
+    focus_game_window(game.hwnd)?;
+    thread::sleep(Duration::from_millis(45));
+    send_chat_paste_and_enter()?;
+    thread::sleep(Duration::from_millis(40));
+    drop(guard);
     Ok(true)
 }
 

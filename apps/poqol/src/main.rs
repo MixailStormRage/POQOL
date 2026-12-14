@@ -5,6 +5,9 @@ mod logging;
 mod mods_tab;
 mod price_check;
 mod regex_tab;
+mod settings_tab;
+mod trade_assistant;
+mod updater;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -13,8 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use core_types::{AppConfig, Locale, SearchProfile, TradeSearchOutcome};
+use core_types::{AppConfig, Locale, SearchProfile, TradeSearchOutcome, UiTheme};
 use item_parser::parse_item;
+use log_watcher::{LogEvent, LogWatcherHandle, detect_client_log_path, spawn_watcher};
 use price_check::PriceCheckSession;
 use raw_window_handle::HasWindowHandle;
 use serde_json::json;
@@ -28,7 +32,7 @@ use trade_client::query_builder::build_browser_trade_url;
 use win_platform::Hwnd;
 use win_platform::clipboard::{
     ClipboardCaptureConfig, capture_item_text, paste_search_text_to_game, read_clipboard_text,
-    write_clipboard_text,
+    send_chat_command_to_game, write_clipboard_text,
 };
 use win_platform::elevation::{ElevationReport, inspect_elevation};
 use win_platform::game_window::{FocusGateReport, FocusGateState, evaluate_focus_gate};
@@ -50,11 +54,12 @@ mod ui {
 
 pub use ui::{
     AppWindow, CraftModRow, CraftTagChip, PriceModFilterRow, RegexModRow, RegexPresetItem,
-    TradeListingRow,
+    TradeListingRow, TradeWhisperRow,
 };
 
 thread_local! {
     static MAIN_TRAY: RefCell<Option<OverlayTray>> = const { RefCell::new(None) };
+    static MAIN_HOTKEYS: RefCell<Option<OverlayHotkeys>> = const { RefCell::new(None) };
 }
 
 #[derive(Debug)]
@@ -130,6 +135,34 @@ enum AppCommand {
         label: String,
     },
     CraftOpenPoe2db,
+    ClientLogEvent(LogEvent),
+    TradeRunMacro {
+        entry_id: i32,
+        action_key: String,
+    },
+    TradeDismiss(i32),
+    TradeClearAll,
+    TradeSelectFilter(i32),
+    TradeStatusUpdated(String),
+    SettingsLeagueEdited(String),
+    SettingsToggleLocale,
+    SettingsSelectTheme(i32),
+    SettingsToggleFollowFocus,
+    SettingsToggleClickThroughStart,
+    SettingsToggleShowStartup,
+    SettingsToggleAutoUpdate,
+    SettingsClientLogEdited(String),
+    SettingsAutoDetectLog,
+    SettingsHkToggleEdited(String),
+    SettingsHkClickThroughEdited(String),
+    SettingsHkPriceCheckEdited(String),
+    SettingsHkRegexEdited(String),
+    SettingsSave,
+    CheckUpdates,
+    UpdateCheckFinished(Result<updater::UpdateCheckOutcome, String>),
+    DownloadUpdate,
+    UpdateDownloadFinished(Result<PathBuf, String>),
+    OpenReleasesPage,
     Quit,
 }
 
@@ -177,6 +210,11 @@ struct OrchestratorState {
     session: Option<PriceCheckSession>,
     regex_tab: regex_tab::RegexTabState,
     mods_tab: mods_tab::ModsTabState,
+    trade_assistant: trade_assistant::TradeAssistantState,
+    settings_tab: settings_tab::SettingsTabState,
+    log_watcher: Option<LogWatcherHandle>,
+    user_agent: String,
+    app_dir: PathBuf,
 }
 
 fn configure_slint_backend() -> anyhow::Result<()> {
@@ -302,6 +340,134 @@ fn push_mods_to_ui(weak_window: &Weak<AppWindow>, snapshot: mods_tab::ModsUiSnap
         if let Some(win) = weak.upgrade() {
             snapshot.apply_to(&win);
         }
+    });
+}
+
+fn push_trade_assistant_to_ui(
+    weak_window: &Weak<AppWindow>,
+    snapshot: trade_assistant::TradeUiSnapshot,
+) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            snapshot.apply_to(&win);
+        }
+    });
+}
+
+fn push_settings_to_ui(weak_window: &Weak<AppWindow>, snapshot: settings_tab::SettingsUiSnapshot) {
+    let weak = weak_window.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(win) = weak.upgrade() {
+            snapshot.apply_to(&win);
+        }
+    });
+}
+
+fn make_hotkey_bindings(cfg: &AppConfig) -> Vec<(HotkeyAction, String)> {
+    vec![
+        (
+            HotkeyAction::ToggleOverlay,
+            cfg.hotkeys.toggle_overlay.clone(),
+        ),
+        (
+            HotkeyAction::ToggleClickThrough,
+            cfg.hotkeys.toggle_click_through.clone(),
+        ),
+        (HotkeyAction::PriceCheck, cfg.hotkeys.price_check.clone()),
+        (HotkeyAction::OpenRegex, cfg.hotkeys.open_regex.clone()),
+    ]
+}
+
+fn install_hotkey_handler(hk: &OverlayHotkeys, cmd_tx: mpsc::UnboundedSender<AppCommand>) {
+    hk.install_handler(move |action| {
+        let cmd = match action {
+            HotkeyAction::ToggleOverlay => AppCommand::ToggleOverlay,
+            HotkeyAction::ToggleClickThrough => AppCommand::ToggleClickThrough,
+            HotkeyAction::PriceCheck => AppCommand::CaptureItem,
+            HotkeyAction::OpenRegex => AppCommand::OpenRegex,
+        };
+        let _ = cmd_tx.send(cmd);
+    });
+}
+
+fn apply_hotkey_statuses_on_ui(
+    win: &AppWindow,
+    cfg: &AppConfig,
+    statuses: &[HotkeyRegistrationStatus],
+) {
+    let (toggle_hk_text, toggle_hk_ok) = format_hotkey_status(
+        statuses,
+        HotkeyAction::ToggleOverlay,
+        &cfg.hotkeys.toggle_overlay,
+    );
+    let (clickthrough_hk_text, clickthrough_hk_ok) = format_hotkey_status(
+        statuses,
+        HotkeyAction::ToggleClickThrough,
+        &cfg.hotkeys.toggle_click_through,
+    );
+    let (pricecheck_hk_text, pricecheck_hk_ok) =
+        format_hotkey_status(statuses, HotkeyAction::PriceCheck, &cfg.hotkeys.price_check);
+    let (regex_hk_text, regex_hk_ok) =
+        format_hotkey_status(statuses, HotkeyAction::OpenRegex, &cfg.hotkeys.open_regex);
+
+    win.set_toggle_hotkey_text(toggle_hk_text.into());
+    win.set_toggle_hotkey_ok(toggle_hk_ok);
+    win.set_clickthrough_hotkey_text(clickthrough_hk_text.into());
+    win.set_clickthrough_hotkey_ok(clickthrough_hk_ok);
+    win.set_pricecheck_hotkey_text(pricecheck_hk_text.into());
+    win.set_pricecheck_hotkey_ok(pricecheck_hk_ok);
+    win.set_regex_hotkey_text(regex_hk_text.into());
+    win.set_regex_hotkey_ok(regex_hk_ok);
+    win.set_capture_status_text(
+        format!(
+            "Hover an item in PoE 2 and press {}, or click Parse Clipboard.",
+            cfg.hotkeys.price_check
+        )
+        .into(),
+    );
+}
+
+fn restart_log_watcher(state: &mut OrchestratorState, cmd_tx: &mpsc::UnboundedSender<AppCommand>) {
+    state.log_watcher = None;
+    let candidate = state
+        .config
+        .client_log_path
+        .clone()
+        .or_else(detect_client_log_path);
+
+    let Some(path) = candidate else {
+        state
+            .trade_assistant
+            .set_watcher_status("Client.txt not detected — configure path in Settings.".to_owned());
+        return;
+    };
+
+    let tx = cmd_tx.clone();
+    match spawn_watcher(path.clone(), move |ev| {
+        let _ = tx.send(AppCommand::ClientLogEvent(ev));
+    }) {
+        Ok(handle) => {
+            state
+                .trade_assistant
+                .set_watcher_status(format!("Watching {}", path.display()));
+            state.log_watcher = Some(handle);
+        }
+        Err(err) => {
+            warn!(error = %err, path = %path.display(), "Failed to start Client.txt watcher");
+            state.trade_assistant.set_watcher_status(format!(
+                "Client.txt watcher error ({}): {err}",
+                path.display()
+            ));
+        }
+    }
+}
+
+fn spawn_update_check(user_agent: String, cmd_tx: &mpsc::UnboundedSender<AppCommand>) {
+    let tx = cmd_tx.clone();
+    tokio::spawn(async move {
+        let res = updater::check_latest_release(&user_agent).await;
+        let _ = tx.send(AppCommand::UpdateCheckFinished(res));
     });
 }
 
@@ -537,7 +703,17 @@ async fn run_orchestrator(
     shared_handle: Arc<SharedOverlayHandle>,
     mut state: OrchestratorState,
 ) {
-    // Initial background sync: Trade2 static/stats dictionaries + periodic poe.ninja/poe2 snapshot.
+    // Initial background sync: Trade2 static/stats dictionaries + periodic poe.ninja/poe2 snapshot
+    // + streaming Client.txt watcher + optional startup GitHub Releases check.
+    restart_log_watcher(&mut state, &cmd_tx);
+    push_trade_assistant_to_ui(&weak_window, state.trade_assistant.snapshot());
+
+    if state.config.check_updates_on_startup {
+        state.settings_tab.update_busy = true;
+        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+        spawn_update_check(state.user_agent.clone(), &cmd_tx);
+    }
+
     spawn_dictionary_load(&state.trade_client, state.config.locale, &cmd_tx, false);
     {
         let client = Arc::clone(&state.trade_client);
@@ -821,6 +997,8 @@ async fn run_orchestrator(
 
                         if next_league != state.config.league {
                             state.config.league = next_league.clone();
+                            state.settings_tab.sync_from_config(&state.config);
+                            push_settings_to_ui(&weak_window, state.settings_tab.snapshot(true));
                             if let Ok(mut guard) = state.active_league.write() {
                                 *guard = next_league.clone();
                             }
@@ -1315,7 +1493,312 @@ async fn run_orchestrator(
                         }
                         push_mods_to_ui(&weak_window, state.mods_tab.snapshot());
                     }
+                    AppCommand::ClientLogEvent(ev) => {
+                        if state.trade_assistant.push_log_event(ev) {
+                            push_trade_assistant_to_ui(
+                                &weak_window,
+                                state.trade_assistant.snapshot(),
+                            );
+                        }
+                    }
+                    AppCommand::TradeRunMacro {
+                        entry_id,
+                        action_key,
+                    } => {
+                        let Some(kind) = trade_assistant::TradeMacroKind::from_key(&action_key)
+                        else {
+                            continue;
+                        };
+                        let Some(command) = state.trade_assistant.build_macro_command(entry_id, kind)
+                        else {
+                            continue;
+                        };
+                        let tx = cmd_tx.clone();
+                        let label = kind.label();
+                        tokio::spawn(async move {
+                            let res = tokio::task::spawn_blocking(move || {
+                                send_chat_command_to_game(&command)
+                            })
+                            .await;
+                            let msg = match res {
+                                Ok(Ok(true)) => format!("Sent {label} macro to PoE 2 chat."),
+                                Ok(Ok(false)) => {
+                                    format!("Copied {label} command (PoE 2 not running).")
+                                }
+                                Ok(Err(err)) => format!("{label} macro failed: {err}"),
+                                Err(err) => format!("{label} worker panicked: {err}"),
+                            };
+                            let _ = tx.send(AppCommand::TradeStatusUpdated(msg));
+                        });
+                    }
+                    AppCommand::TradeDismiss(id) => {
+                        state.trade_assistant.dismiss(id);
+                        push_trade_assistant_to_ui(&weak_window, state.trade_assistant.snapshot());
+                    }
+                    AppCommand::TradeClearAll => {
+                        state.trade_assistant.clear_all();
+                        push_trade_assistant_to_ui(&weak_window, state.trade_assistant.snapshot());
+                    }
+                    AppCommand::TradeSelectFilter(idx) => {
+                        state.trade_assistant.select_filter(idx);
+                        push_trade_assistant_to_ui(&weak_window, state.trade_assistant.snapshot());
+                    }
+                    AppCommand::TradeStatusUpdated(msg) => {
+                        state.trade_assistant.set_status_text(msg);
+                        push_trade_assistant_to_ui(&weak_window, state.trade_assistant.snapshot());
+                    }
+                    AppCommand::SettingsLeagueEdited(text) => {
+                        state.settings_tab.league = text;
+                        state.settings_tab.status_text.clear();
+                    }
+                    AppCommand::SettingsToggleLocale => {
+                        state.settings_tab.locale = match state.settings_tab.locale {
+                            Locale::Ru => Locale::En,
+                            Locale::En => Locale::Ru,
+                        };
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::SettingsSelectTheme(idx) => {
+                        state.settings_tab.theme = UiTheme::from_index(idx);
+                        state.config.theme = state.settings_tab.theme;
+                        if let Err(err) = config::save_at(&state.config_path, &state.config) {
+                            warn!(error = %err, "Failed to persist selected UI theme");
+                        }
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::SettingsToggleFollowFocus => {
+                        state.settings_tab.follow_game_focus = !state.settings_tab.follow_game_focus;
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::SettingsToggleClickThroughStart => {
+                        state.settings_tab.click_through_on_start =
+                            !state.settings_tab.click_through_on_start;
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::SettingsToggleShowStartup => {
+                        state.settings_tab.show_on_startup = !state.settings_tab.show_on_startup;
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::SettingsToggleAutoUpdate => {
+                        state.settings_tab.check_updates_on_startup =
+                            !state.settings_tab.check_updates_on_startup;
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::SettingsClientLogEdited(path) => {
+                        state.settings_tab.client_log_path = path;
+                        state.settings_tab.status_text.clear();
+                    }
+                    AppCommand::SettingsAutoDetectLog => {
+                        if let Some(found) = detect_client_log_path() {
+                            state.settings_tab.client_log_path = found.display().to_string();
+                            state.settings_tab.status_text = format!(
+                                "Detected Client.txt at {} (click Save & Apply).",
+                                found.display()
+                            );
+                        } else {
+                            state.settings_tab.status_text =
+                                "Could not auto-detect Client.txt path.".to_owned();
+                        }
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(true));
+                    }
+                    AppCommand::SettingsHkToggleEdited(val) => {
+                        state.settings_tab.hk_toggle = val;
+                    }
+                    AppCommand::SettingsHkClickThroughEdited(val) => {
+                        state.settings_tab.hk_clickthrough = val;
+                    }
+                    AppCommand::SettingsHkPriceCheckEdited(val) => {
+                        state.settings_tab.hk_pricecheck = val;
+                    }
+                    AppCommand::SettingsHkRegexEdited(val) => {
+                        state.settings_tab.hk_regex = val;
+                    }
+                    AppCommand::SettingsSave => {
+                        match state.settings_tab.build_validated_config(&state.config) {
+                            Ok(new_cfg) => {
+                                let league_changed = new_cfg.league != state.config.league;
+                                let locale_changed = new_cfg.locale != state.config.locale;
+                                let log_changed =
+                                    new_cfg.client_log_path != state.config.client_log_path;
+                                let hotkeys_changed = new_cfg.hotkeys != state.config.hotkeys;
+
+                                match config::save_at(&state.config_path, &new_cfg) {
+                                    Ok(()) => {
+                                        state.config = new_cfg.clone();
+                                        state.settings_tab.status_text = format!(
+                                            "Saved & applied settings to {}",
+                                            state.config_path.display()
+                                        );
+                                    }
+                                    Err(err) => {
+                                        state.config = new_cfg.clone();
+                                        state.settings_tab.status_text =
+                                            format!("Applied in memory (save failed: {err})");
+                                    }
+                                }
+
+                                state.trade_assistant.set_locale(new_cfg.locale);
+                                if locale_changed {
+                                    spawn_dictionary_load(
+                                        &state.trade_client,
+                                        new_cfg.locale,
+                                        &cmd_tx,
+                                        false,
+                                    );
+                                }
+                                if league_changed {
+                                    if let Ok(mut guard) = state.active_league.write() {
+                                        *guard = new_cfg.league.clone();
+                                    }
+                                    state.ninja_status =
+                                        format!("poe.ninja ({}): refreshing...", new_cfg.league);
+                                    push_trade_status_to_ui(
+                                        &weak_window,
+                                        new_cfg.league.clone(),
+                                        state.trade_data_status.clone(),
+                                        state.ninja_status.clone(),
+                                    );
+                                    spawn_ninja_refresh_once(
+                                        &state.trade_client,
+                                        new_cfg.league.clone(),
+                                        true,
+                                        &cmd_tx,
+                                    );
+                                }
+                                if log_changed {
+                                    restart_log_watcher(&mut state, &cmd_tx);
+                                }
+                                if !new_cfg.overlay.follow_game_focus
+                                    && state.suppressed_by_focus
+                                    && state.user_visible
+                                {
+                                    state.suppressed_by_focus = false;
+                                    state.actually_visible = true;
+                                }
+
+                                let weak = weak_window.clone();
+                                let handle = Arc::clone(&shared_handle);
+                                let click_through = state.click_through;
+                                let actually_visible = state.actually_visible;
+                                let tx_rebind = cmd_tx.clone();
+                                let snap = state.settings_tab.snapshot(true);
+                                let trade_snap = state.trade_assistant.snapshot();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if hotkeys_changed {
+                                        let bindings = make_hotkey_bindings(&new_cfg);
+                                        MAIN_HOTKEYS.with(|slot| {
+                                            if let Some(ref mut hk) = *slot.borrow_mut() {
+                                                hk.rebind(&bindings);
+                                                install_hotkey_handler(hk, tx_rebind);
+                                                if let Some(win) = weak.upgrade() {
+                                                    apply_hotkey_statuses_on_ui(
+                                                        &win,
+                                                        &new_cfg,
+                                                        hk.statuses(),
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }
+                                    MAIN_TRAY.with(|slot| {
+                                        if let Some(tray) = slot.borrow().as_ref() {
+                                            tray.set_follow_focus_checked(
+                                                new_cfg.overlay.follow_game_focus,
+                                            );
+                                        }
+                                    });
+                                    if let Some(win) = weak.upgrade() {
+                                        win.set_follow_game_focus(new_cfg.overlay.follow_game_focus);
+                                        win.set_league_text(new_cfg.league.into());
+                                        snap.apply_to(&win);
+                                        trade_snap.apply_to(&win);
+                                        if actually_visible {
+                                            set_window_visibility_on_ui(
+                                                &win,
+                                                &handle,
+                                                true,
+                                                click_through,
+                                            );
+                                        }
+                                    }
+                                });
+                            }
+                            Err(err) => {
+                                state.settings_tab.status_text = err;
+                                push_settings_to_ui(
+                                    &weak_window,
+                                    state.settings_tab.snapshot(false),
+                                );
+                            }
+                        }
+                    }
+                    AppCommand::CheckUpdates => {
+                        if !state.settings_tab.update_busy {
+                            state.settings_tab.update_busy = true;
+                            state.settings_tab.update_status =
+                                "Checking GitHub Releases...".to_owned();
+                            push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                            spawn_update_check(state.user_agent.clone(), &cmd_tx);
+                        }
+                    }
+                    AppCommand::UpdateCheckFinished(res) => {
+                        match res {
+                            Ok(outcome) => state.settings_tab.apply_update_outcome(outcome),
+                            Err(err) => {
+                                state.settings_tab.update_busy = false;
+                                state.settings_tab.update_status =
+                                    format!("Update check failed: {err}");
+                            }
+                        }
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::DownloadUpdate => {
+                        if let (Some(url), Some(name)) = (
+                            state.settings_tab.download_url.clone(),
+                            state.settings_tab.download_asset_name.clone(),
+                        ) && !state.settings_tab.update_busy
+                        {
+                            state.settings_tab.update_busy = true;
+                            state.settings_tab.update_status = format!("Downloading {name}...");
+                            push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+
+                            let updates_dir = state.app_dir.join("updates");
+                            let ua = state.user_agent.clone();
+                            let tx = cmd_tx.clone();
+                            tokio::spawn(async move {
+                                let res =
+                                    updater::download_release_asset(&url, &name, &updates_dir, &ua)
+                                        .await;
+                                let _ = tx.send(AppCommand::UpdateDownloadFinished(res));
+                            });
+                        }
+                    }
+                    AppCommand::UpdateDownloadFinished(res) => {
+                        state.settings_tab.update_busy = false;
+                        match res {
+                            Ok(path) => {
+                                state.settings_tab.update_status =
+                                    format!("Downloaded to {}", path.display());
+                                if let Some(parent) = path.parent() {
+                                    let _ = webbrowser::open(&parent.display().to_string());
+                                }
+                            }
+                            Err(err) => {
+                                state.settings_tab.update_status = format!("Download failed: {err}");
+                            }
+                        }
+                        push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                    }
+                    AppCommand::OpenReleasesPage => {
+                        let url = state.settings_tab.release_url.clone();
+                        if let Err(err) = webbrowser::open(&url) {
+                            state.settings_tab.status_text =
+                                format!("Failed opening releases URL: {err}");
+                            push_settings_to_ui(&weak_window, state.settings_tab.snapshot(false));
+                        }
+                    }
                     AppCommand::Quit => {
+                        state.log_watcher = None;
                         info!("Quit requested; shutting down PoQoL");
                         let _ = slint::invoke_from_event_loop(|| {
                             let _ = slint::quit_event_loop();
@@ -1397,42 +1880,19 @@ fn main() -> anyhow::Result<()> {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<AppCommand>();
 
     // Register global hotkeys on the main Win32 event-loop thread.
-    let hotkey_bindings = vec![
-        (
-            HotkeyAction::ToggleOverlay,
-            loaded.config.hotkeys.toggle_overlay.clone(),
-        ),
-        (
-            HotkeyAction::ToggleClickThrough,
-            loaded.config.hotkeys.toggle_click_through.clone(),
-        ),
-        (
-            HotkeyAction::PriceCheck,
-            loaded.config.hotkeys.price_check.clone(),
-        ),
-        (
-            HotkeyAction::OpenRegex,
-            loaded.config.hotkeys.open_regex.clone(),
-        ),
-    ];
-
-    let hotkeys = match OverlayHotkeys::new(&hotkey_bindings) {
+    let hotkey_bindings = make_hotkey_bindings(&loaded.config);
+    let initial_statuses = match OverlayHotkeys::new(&hotkey_bindings) {
         Ok(hk) => {
-            let tx = cmd_tx.clone();
-            hk.install_handler(move |action| {
-                let cmd = match action {
-                    HotkeyAction::ToggleOverlay => AppCommand::ToggleOverlay,
-                    HotkeyAction::ToggleClickThrough => AppCommand::ToggleClickThrough,
-                    HotkeyAction::PriceCheck => AppCommand::CaptureItem,
-                    HotkeyAction::OpenRegex => AppCommand::OpenRegex,
-                };
-                let _ = tx.send(cmd);
+            install_hotkey_handler(&hk, cmd_tx.clone());
+            let st = hk.statuses().to_vec();
+            MAIN_HOTKEYS.with(|slot| {
+                *slot.borrow_mut() = Some(hk);
             });
-            Some(hk)
+            st
         }
         Err(err) => {
             warn!(error = %err, "Failed to initialize global hotkey manager");
-            None
+            Vec::new()
         }
     };
 
@@ -1467,49 +1927,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     // Initialize UI properties.
-    let statuses = hotkeys
-        .as_ref()
-        .map(OverlayHotkeys::statuses)
-        .unwrap_or(&[]);
-    let (toggle_hk_text, toggle_hk_ok) = format_hotkey_status(
-        statuses,
-        HotkeyAction::ToggleOverlay,
-        &loaded.config.hotkeys.toggle_overlay,
-    );
-    let (clickthrough_hk_text, clickthrough_hk_ok) = format_hotkey_status(
-        statuses,
-        HotkeyAction::ToggleClickThrough,
-        &loaded.config.hotkeys.toggle_click_through,
-    );
-    let (pricecheck_hk_text, pricecheck_hk_ok) = format_hotkey_status(
-        statuses,
-        HotkeyAction::PriceCheck,
-        &loaded.config.hotkeys.price_check,
-    );
-    let (regex_hk_text, regex_hk_ok) = format_hotkey_status(
-        statuses,
-        HotkeyAction::OpenRegex,
-        &loaded.config.hotkeys.open_regex,
-    );
-
     window.set_app_version(env!("CARGO_PKG_VERSION").into());
     window.set_click_through(loaded.config.overlay.click_through_on_start);
     window.set_follow_game_focus(loaded.config.overlay.follow_game_focus);
-    window.set_toggle_hotkey_text(toggle_hk_text.into());
-    window.set_toggle_hotkey_ok(toggle_hk_ok);
-    window.set_clickthrough_hotkey_text(clickthrough_hk_text.into());
-    window.set_clickthrough_hotkey_ok(clickthrough_hk_ok);
-    window.set_pricecheck_hotkey_text(pricecheck_hk_text.into());
-    window.set_pricecheck_hotkey_ok(pricecheck_hk_ok);
-    window.set_regex_hotkey_text(regex_hk_text.into());
-    window.set_regex_hotkey_ok(regex_hk_ok);
-    window.set_capture_status_text(
-        format!(
-            "Hover an item in PoE 2 and press {}, or click Parse Clipboard.",
-            loaded.config.hotkeys.price_check
-        )
-        .into(),
-    );
+    apply_hotkey_statuses_on_ui(&window, &loaded.config, &initial_statuses);
     window.set_config_path_text(loaded.path.display().to_string().into());
     window.set_config_warning_text(loaded.warning.clone().unwrap_or_default().into());
     window.set_league_text(loaded.config.league.clone().into());
@@ -1804,6 +2225,135 @@ fn main() -> anyhow::Result<()> {
     }
     {
         let tx = cmd_tx.clone();
+        window.on_trade_macro_requested(move |id, key| {
+            let _ = tx.send(AppCommand::TradeRunMacro {
+                entry_id: id,
+                action_key: key.to_string(),
+            });
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_trade_dismiss_requested(move |id| {
+            let _ = tx.send(AppCommand::TradeDismiss(id));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_trade_clear_all_requested(move || {
+            let _ = tx.send(AppCommand::TradeClearAll);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_trade_select_filter_requested(move |idx| {
+            let _ = tx.send(AppCommand::TradeSelectFilter(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_league_edited(move |txt| {
+            let _ = tx.send(AppCommand::SettingsLeagueEdited(txt.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_toggle_locale_requested(move || {
+            let _ = tx.send(AppCommand::SettingsToggleLocale);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_select_theme_requested(move |idx| {
+            let _ = tx.send(AppCommand::SettingsSelectTheme(idx));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_toggle_follow_focus_requested(move || {
+            let _ = tx.send(AppCommand::SettingsToggleFollowFocus);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_toggle_clickthrough_start_requested(move || {
+            let _ = tx.send(AppCommand::SettingsToggleClickThroughStart);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_toggle_show_startup_requested(move || {
+            let _ = tx.send(AppCommand::SettingsToggleShowStartup);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_toggle_auto_update_requested(move || {
+            let _ = tx.send(AppCommand::SettingsToggleAutoUpdate);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_client_log_edited(move |txt| {
+            let _ = tx.send(AppCommand::SettingsClientLogEdited(txt.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_auto_detect_log_requested(move || {
+            let _ = tx.send(AppCommand::SettingsAutoDetectLog);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_hk_toggle_edited(move |txt| {
+            let _ = tx.send(AppCommand::SettingsHkToggleEdited(txt.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_hk_clickthrough_edited(move |txt| {
+            let _ = tx.send(AppCommand::SettingsHkClickThroughEdited(txt.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_hk_pricecheck_edited(move |txt| {
+            let _ = tx.send(AppCommand::SettingsHkPriceCheckEdited(txt.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_hk_regex_edited(move |txt| {
+            let _ = tx.send(AppCommand::SettingsHkRegexEdited(txt.to_string()));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_settings_save_requested(move || {
+            let _ = tx.send(AppCommand::SettingsSave);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_check_updates_requested(move || {
+            let _ = tx.send(AppCommand::CheckUpdates);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_download_update_requested(move || {
+            let _ = tx.send(AppCommand::DownloadUpdate);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        window.on_open_releases_requested(move || {
+            let _ = tx.send(AppCommand::OpenReleasesPage);
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
         window.on_hide_requested(move || {
             let _ = tx.send(AppCommand::HideOverlay);
         });
@@ -1852,8 +2402,9 @@ fn main() -> anyhow::Result<()> {
         "PoQoL/{} (https://github.com/MixailStormRage/POQOL)",
         env!("CARGO_PKG_VERSION")
     );
-    let trade_client =
-        Arc::new(TradeClient::new(cache_dir, user_agent).context("failed to build TradeClient")?);
+    let trade_client = Arc::new(
+        TradeClient::new(cache_dir, user_agent.clone()).context("failed to build TradeClient")?,
+    );
     let active_league = Arc::new(std::sync::RwLock::new(loaded.config.league.clone()));
 
     let app_dir = config::app_data_dir();
@@ -1866,6 +2417,13 @@ fn main() -> anyhow::Result<()> {
 
     let mods_tab = mods_tab::ModsTabState::new(loaded.config.locale, &app_dir.join("mods"));
     mods_tab.apply_to(&window);
+
+    let trade_assistant = trade_assistant::TradeAssistantState::new(loaded.config.locale);
+    trade_assistant.apply_to(&window);
+
+    let settings_tab =
+        settings_tab::SettingsTabState::from_config(&loaded.config, detect_client_log_path());
+    settings_tab.apply_to(&window, true);
 
     let initial_visible = loaded.config.overlay.show_on_startup;
     let initial_click_through = loaded.config.overlay.click_through_on_start;
@@ -1885,6 +2443,11 @@ fn main() -> anyhow::Result<()> {
         session: None,
         regex_tab,
         mods_tab,
+        trade_assistant,
+        settings_tab,
+        log_watcher: None,
+        user_agent,
+        app_dir,
     };
 
     let orchestrator_handle = runtime.spawn(run_orchestrator(
@@ -1915,7 +2478,9 @@ fn main() -> anyhow::Result<()> {
     MAIN_TRAY.with(|slot| {
         *slot.borrow_mut() = None;
     });
-    drop(hotkeys);
+    MAIN_HOTKEYS.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
 
     loop_result
 }

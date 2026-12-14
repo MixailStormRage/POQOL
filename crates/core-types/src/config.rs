@@ -4,6 +4,51 @@ use serde::{Deserialize, Serialize};
 
 use crate::Locale;
 
+/// Overlay color theme presets selectable in Settings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UiTheme {
+    #[default]
+    ObsidianGold,
+    MidnightSlate,
+    CrimsonVaal,
+}
+
+impl UiTheme {
+    /// Converts a zero-based UI selector index into [`UiTheme`].
+    #[must_use]
+    pub const fn from_index(idx: i32) -> Self {
+        match idx {
+            1 => Self::MidnightSlate,
+            2 => Self::CrimsonVaal,
+            _ => Self::ObsidianGold,
+        }
+    }
+
+    /// Converts this theme into its zero-based UI index.
+    #[must_use]
+    pub const fn to_index(self) -> i32 {
+        match self {
+            Self::ObsidianGold => 0,
+            Self::MidnightSlate => 1,
+            Self::CrimsonVaal => 2,
+        }
+    }
+
+    /// Human-readable theme name.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ObsidianGold => "Obsidian Gold",
+            Self::MidnightSlate => "Midnight Slate",
+            Self::CrimsonVaal => "Crimson Vaal",
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
 /// Application-wide user settings persisted locally in `%LOCALAPPDATA%\PoQoL\config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -12,6 +57,11 @@ pub struct AppConfig {
     pub league: String,
     /// Preferred interface and client locale.
     pub locale: Locale,
+    /// Visual theme preset for the overlay UI.
+    pub theme: UiTheme,
+    /// Check GitHub Releases automatically on startup.
+    #[serde(default = "default_true")]
+    pub check_updates_on_startup: bool,
     /// Optional path to the PoE 2 `Client.txt` log file.
     pub client_log_path: Option<PathBuf>,
     /// Overlay window behavior settings.
@@ -25,6 +75,8 @@ impl Default for AppConfig {
         Self {
             league: "Standard".to_owned(),
             locale: Locale::default(),
+            theme: UiTheme::default(),
+            check_updates_on_startup: true,
             client_log_path: None,
             overlay: OverlayConfig::default(),
             hotkeys: HotkeyConfig::default(),
@@ -88,6 +140,8 @@ mod tests {
         let cfg = AppConfig {
             league: "Dawn of the Hunt".to_owned(),
             locale: Locale::Ru,
+            theme: UiTheme::MidnightSlate,
+            check_updates_on_startup: false,
             client_log_path: Some(PathBuf::from(r"C:\Games\PoE2\logs\Client.txt")),
             overlay: OverlayConfig {
                 follow_game_focus: false,

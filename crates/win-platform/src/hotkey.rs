@@ -171,6 +171,40 @@ impl OverlayHotkeys {
             PlatformError::Hotkey(format!("failed to init hotkey manager: {err}"))
         })?;
 
+        let (registered, id_to_action, statuses) = Self::register_bindings(&manager, bindings);
+
+        Ok(Self {
+            manager,
+            registered,
+            id_to_action,
+            statuses,
+        })
+    }
+
+    /// Re-registers all hotkeys in place (must be called on the main Win32/winit thread).
+    ///
+    /// Note: callers must re-run [`Self::install_handler`] afterwards so the event callback
+    /// captures the updated hotkey ID map.
+    pub fn rebind(&mut self, bindings: &[(HotkeyAction, String)]) {
+        if !self.registered.is_empty()
+            && let Err(err) = self.manager.unregister_all(&self.registered)
+        {
+            warn!(error = %err, "Failed to unregister previous hotkeys during rebind");
+        }
+        let (registered, id_to_action, statuses) = Self::register_bindings(&self.manager, bindings);
+        self.registered = registered;
+        self.id_to_action = id_to_action;
+        self.statuses = statuses;
+    }
+
+    fn register_bindings(
+        manager: &GlobalHotKeyManager,
+        bindings: &[(HotkeyAction, String)],
+    ) -> (
+        Vec<HotKey>,
+        HashMap<u32, HotkeyAction>,
+        Vec<HotkeyRegistrationStatus>,
+    ) {
         let mut registered = Vec::new();
         let mut id_to_action = HashMap::new();
         let mut statuses = Vec::with_capacity(bindings.len());
@@ -211,12 +245,7 @@ impl OverlayHotkeys {
             }
         }
 
-        Ok(Self {
-            manager,
-            registered,
-            id_to_action,
-            statuses,
-        })
+        (registered, id_to_action, statuses)
     }
 
     /// Returns diagnostic statuses for all configured hotkeys.

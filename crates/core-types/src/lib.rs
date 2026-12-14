@@ -6,7 +6,7 @@ pub mod locale;
 pub mod regex;
 pub mod trade;
 
-pub use config::{AppConfig, HotkeyConfig, OverlayConfig};
+pub use config::{AppConfig, HotkeyConfig, OverlayConfig, UiTheme};
 pub use item::{
     ArmourStats, DamageRange, Item, ItemCategory, ItemFlags, ItemRarity, ItemRequirements,
     ModGeneration, ModKind, ModScope, SocketInfo, StackSize, StatMod, StatValue, WaystoneStats,

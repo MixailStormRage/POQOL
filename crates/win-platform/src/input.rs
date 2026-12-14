@@ -15,7 +15,7 @@ mod imp {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
         KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_F, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
-        VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V,
+        VK_LWIN, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V,
     };
 
     use crate::PlatformError;
@@ -82,6 +82,12 @@ mod imp {
         dispatch_inputs(&inputs_up)
     }
 
+    fn tap_key(key: VIRTUAL_KEY) -> Result<(), PlatformError> {
+        dispatch_inputs(&[key_input(key, false)])?;
+        thread::sleep(Duration::from_millis(16));
+        dispatch_inputs(&[key_input(key, true)])
+    }
+
     /// Emulates `Ctrl+Alt+C` (when `advanced == true`) or `Ctrl+C` (when `advanced == false`)
     /// so Path of Exile 2 copies the hovered item's text to the clipboard.
     pub fn send_copy_item_shortcut(advanced: bool) -> Result<(), PlatformError> {
@@ -142,6 +148,27 @@ mod imp {
         debug!("Emulated Ctrl+F -> Ctrl+V search paste shortcut");
         Ok(())
     }
+
+    /// Emulates `Enter` -> `Ctrl+V` -> `Enter` inside Path of Exile 2 to send one chat command/reply.
+    pub fn send_chat_paste_and_enter() -> Result<(), PlatformError> {
+        release_modifiers(&[
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+            VK_LCONTROL,
+            VK_RCONTROL,
+        ])?;
+        tap_key(VK_RETURN)?;
+        thread::sleep(Duration::from_millis(35));
+        send_ctrl_key_chord(VK_V)?;
+        thread::sleep(Duration::from_millis(25));
+        tap_key(VK_RETURN)?;
+        debug!("Emulated Enter -> Ctrl+V -> Enter chat macro");
+        Ok(())
+    }
 }
 
 /// Emulates `Ctrl+Alt+C` (`advanced = true`) or `Ctrl+C` (`advanced = false`) via Win32 `SendInput`.
@@ -162,6 +189,18 @@ pub fn send_search_paste_shortcut() -> Result<(), PlatformError> {
     #[cfg(windows)]
     {
         imp::send_search_paste_shortcut()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(PlatformError::UnsupportedPlatform)
+    }
+}
+
+/// Emulates `Enter` -> `Ctrl+V` -> `Enter` via Win32 `SendInput` (1 action = 1 chat line).
+pub fn send_chat_paste_and_enter() -> Result<(), PlatformError> {
+    #[cfg(windows)]
+    {
+        imp::send_chat_paste_and_enter()
     }
     #[cfg(not(windows))]
     {

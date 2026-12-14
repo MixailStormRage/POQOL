@@ -3064,6 +3064,7 @@ version = "0.1.0"
 dependencies = [
  "notify",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -4163,9 +4164,12 @@ dependencies = [
  "core-types",
  "directories",
  "item-parser",
+ "log-watcher",
  "mod-db",
  "raw-window-handle",
  "regex-gen",
+ "reqwest",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",
