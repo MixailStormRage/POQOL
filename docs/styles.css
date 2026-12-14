@@ -210,6 +210,22 @@ code {
   box-shadow: 0 8px 26px rgba(212, 178, 111, 0.38);
 }
 
+.btn-download-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.version-pill {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.14rem 0.45rem;
+  border-radius: 4px;
+  background: rgba(20, 15, 10, 0.22);
+  border: 1px solid rgba(20, 15, 10, 0.32);
+}
+
 .btn-secondary {
   background: var(--bg-card);
   color: var(--gold-bright);
@@ -394,6 +410,34 @@ code {
 .item-sub {
   font-size: 0.78rem;
   color: var(--text-muted);
+}
+
+.preview-compare-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.7rem;
+}
+
+.compare-badge-up,
+.compare-badge-match {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.18rem 0.52rem;
+  border-radius: 4px;
+}
+
+.compare-badge-up {
+  color: var(--accent-green);
+  background: rgba(105, 194, 135, 0.12);
+  border: 1px solid rgba(105, 194, 135, 0.32);
+}
+
+.compare-badge-match {
+  color: var(--gold-bright);
+  background: rgba(212, 178, 111, 0.14);
+  border: 1px solid rgba(212, 178, 111, 0.34);
 }
 
 .mod-list {
@@ -765,6 +809,145 @@ code {
   border-color: var(--gold);
 }
 
+/* How it works & Comparison */
+.steps-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.1rem;
+}
+
+.step-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.step-num {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--gold);
+  letter-spacing: 0.08em;
+}
+
+.step-card h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--gold-bright);
+}
+
+.step-card p {
+  margin: 0;
+  font-size: 0.89rem;
+  color: var(--text-muted);
+}
+
+.compare-wrap {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 0.9rem 1.1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.compare-table th {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  letter-spacing: 0.03em;
+  color: var(--gold-bright);
+  background: rgba(9, 7, 6, 0.65);
+}
+
+.compare-table td {
+  color: var(--text-muted);
+}
+
+.compare-table td:first-child {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.compare-table .col-poqol {
+  color: var(--gold-bright);
+  background: rgba(212, 178, 111, 0.06);
+}
+
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 1.35rem;
+}
+
+.sha-link {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  border-bottom: 1px dashed var(--border-strong);
+}
+
+.sha-link:hover {
+  color: var(--gold-bright);
+  border-bottom-color: var(--gold);
+}
+
+.hotkeys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.65rem;
+}
+
+.hotkey-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  background: rgba(9, 7, 6, 0.55);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.65rem;
+}
+
+.hotkey-item kbd {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--gold-bright);
+  background: rgba(212, 178, 111, 0.14);
+  border: 1px solid rgba(212, 178, 111, 0.35);
+  border-radius: 4px;
+  padding: 0.15rem 0.42rem;
+  white-space: nowrap;
+}
+
+.stack-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
 /* Credits */
 .credits-grid {
   display: grid;
@@ -826,7 +1009,8 @@ code {
   }
 
   .features-grid,
-  .credits-grid {
+  .credits-grid,
+  .steps-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 
@@ -843,6 +1027,8 @@ code {
   .features-grid,
   .credits-grid,
   .metrics-grid,
+  .steps-grid,
+  .hotkeys-grid,
   .moddb-cols {
     grid-template-columns: 1fr;
   }

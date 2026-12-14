@@ -6,12 +6,12 @@
   <title>Path of Quality of Life (PoQoL) — Native Path of Exile 2 Overlay</title>
   <meta
     name="description"
-    content="Lightweight, native Path of Exile 2 overlay built with Rust and Slint. Price checker, EN & RU parsing, regex generator, modifier pool viewer, and trade assistant."
+    content="Fast, portable Path of Exile 2 overlay built with Rust and Slint. Price checks, listing comparison, EN & RU parsing, regex generator, offline mod database, and trade assistant."
   />
-  <meta property="og:title" content="Path of Quality of Life (PoQoL)" />
+  <meta property="og:title" content="Path of Quality of Life (PoQoL) — PoE 2 Overlay" />
   <meta
     property="og:description"
-    content="Lightweight native Path of Exile 2 overlay built with Rust + Slint. No Electron, no Overwolf."
+    content="Portable single-exe Path of Exile 2 overlay built with Rust + Slint. ~25–50 MB RAM, no Electron, no Overwolf."
   />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -34,9 +34,9 @@
 
       <nav class="nav-links" aria-label="Main navigation">
         <a href="#features" data-i18n="navFeatures">Features</a>
-        <a href="#architecture" data-i18n="navArchitecture">Architecture</a>
-        <a href="#install" data-i18n="navInstall">Build &amp; Setup</a>
-        <a href="#credits" data-i18n="navCredits">Credits</a>
+        <a href="#how-it-works" data-i18n="navHow">How It Works</a>
+        <a href="#compare" data-i18n="navCompare">Compare</a>
+        <a href="#download" data-i18n="navDownload">Download</a>
       </nav>
 
       <div class="header-actions">
@@ -44,6 +44,14 @@
           <button type="button" class="lang-btn" data-lang="en">EN</button>
           <button type="button" class="lang-btn" data-lang="ru">RU</button>
         </div>
+        <a
+          class="btn btn-primary btn-sm"
+          data-download-zip
+          href="https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip"
+          download="poqol-v1.0.1-beta-windows-x64.zip"
+        >
+          <span data-i18n="navDownloadBtn">Download</span>
+        </a>
         <a
           class="btn btn-secondary btn-sm"
           href="https://github.com/MixailStormRage/POQOL"
@@ -62,43 +70,49 @@
         <div>
           <div class="eyebrow">
             <span class="eyebrow-dot" aria-hidden="true"></span>
-            <span data-i18n="heroEyebrow">Work in Progress • Free &amp; Open Source (GPL-3.0)</span>
+            <span data-i18n="heroEyebrow">Portable Windows .exe • Free &amp; Open Source (GPL-3.0)</span>
           </div>
           <h1 data-i18n="heroTitle">Path of Quality of Life</h1>
           <p class="hero-lead" data-i18n="heroLead">
-            A lightweight, native Path of Exile 2 overlay built with Rust and Slint. Instant price
-            checks, compact regex generation, modifier pool inspection, and trade whispers — without
-            Chromium or Overwolf bloat.
+            A lightweight, native Path of Exile 2 overlay written in Rust and Slint. Price check
+            and compare items side-by-side, build RU/EN stash regexes, inspect offline crafting mod
+            pools, and handle trade whispers — with zero Chromium, Overwolf, or bloatware.
           </p>
 
           <div class="hero-cta">
             <a
               id="download-btn"
               class="btn btn-primary"
+              data-download-zip
+              href="https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip"
+              download="poqol-v1.0.1-beta-windows-x64.zip"
+            >
+              <svg class="btn-download-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path d="M10 2.5a.75.75 0 0 1 .75.75v7.69l2.47-2.47a.75.75 0 1 1 1.06 1.06l-3.75 3.75a.75.75 0 0 1-1.06 0L5.72 9.53a.75.75 0 0 1 1.06-1.06l2.47 2.47V3.25A.75.75 0 0 1 10 2.5ZM4 14.75a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H4.75a.75.75 0 0 1-.75-.75Z" />
+              </svg>
+              <span data-i18n="ctaDownload">Download for Windows</span>
+              <span class="version-pill" id="hero-version-pill">1.0.1-beta</span>
+            </a>
+            <a
+              id="releases-btn"
+              class="btn btn-secondary"
               href="https://github.com/MixailStormRage/POQOL/releases"
               target="_blank"
               rel="noopener noreferrer"
-              data-i18n="ctaDownload"
+              data-i18n="ctaReleases"
             >
-              Releases on GitHub
-            </a>
-            <a
-              class="btn btn-secondary"
-              href="https://github.com/MixailStormRage/POQOL"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-i18n="ctaSource"
-            >
-              View Source Code
+              All Releases
             </a>
           </div>
 
           <div class="release-meta">
-            <span id="release-status">Status: Active Development (v0.1.0)</span>
+            <span id="release-status">Latest: 1.0.1-beta</span>
+            <span>•</span>
+            <span id="release-size">Portable ZIP (~10.4 MB)</span>
             <span>•</span>
             <span data-i18n="releasePlatform">Windows 10 / 11 (x64)</span>
             <span>•</span>
-            <span data-i18n="releaseLicense">GPL-3.0 License</span>
+            <span data-i18n="releasePortable">No Installer Needed</span>
           </div>
         </div>
 
@@ -157,24 +171,29 @@
             <!-- Price Check mockup -->
             <div id="panel-price" class="preview-panel active" role="tabpanel">
               <div class="item-banner">
-                <div class="item-name">Vortex Shell • Expert Hexer's Robe</div>
+                <div class="item-name">Rapture Edge • Cultist Bow</div>
                 <div class="item-sub" data-i18n="previewItemSub">
-                  Item Level: 82 • Body Armour • RU / EN
+                  iLvl 82 • Physical &amp; Elemental DPS • RU / EN
                 </div>
+              </div>
+
+              <div class="preview-compare-strip">
+                <span class="compare-badge-up" data-i18n="previewCompareDelta">+50.0 DPS vs yours</span>
+                <span class="compare-badge-match" data-i18n="previewCompareMatch">★ 2 matching mods</span>
               </div>
 
               <div class="mod-list">
                 <div class="mod-row">
-                  <span class="mod-text">+118 to maximum Life</span>
-                  <span class="mod-val">min: 110</span>
+                  <span class="mod-text">★ +95 to maximum Life</span>
+                  <span class="mod-val">min: 80</span>
                 </div>
                 <div class="mod-row">
-                  <span class="mod-text">+44% to Lightning Resistance</span>
-                  <span class="mod-val">min: 40</span>
+                  <span class="mod-text">150% increased Physical Damage</span>
+                  <span class="mod-val">min: 135</span>
                 </div>
                 <div class="mod-row">
-                  <span class="mod-text">+38% to Cold Resistance</span>
-                  <span class="mod-val">min: 35</span>
+                  <span class="mod-text">+2 to Level of Projectile Skills</span>
+                  <span class="mod-val">exact</span>
                 </div>
               </div>
 
@@ -188,8 +207,8 @@
                   <span data-i18n="previewMedian">Median</span>
                 </div>
                 <div class="price-cell">
-                  <strong>18</strong>
-                  <span data-i18n="previewListed">Listed</span>
+                  <strong>10 + Load</strong>
+                  <span data-i18n="previewListed">Quota Safe</span>
                 </div>
               </div>
             </div>
@@ -252,7 +271,7 @@
                   <span data-i18n="previewWhisperAge">just now</span>
                 </div>
                 <div class="whisper-msg">
-                  Hi, I would like to buy your Expert Hexer's Robe listed for 3 divine in Standard.
+                  Hi, I would like to buy your Cultist Bow listed for 3 divine in Standard.
                 </div>
                 <div class="macro-row">
                   <span class="macro-btn">/invite</span>
@@ -272,25 +291,25 @@
         <div class="metric-card">
           <div class="metric-value" data-i18n="metricRamVal">~25–50 MB</div>
           <div class="metric-label" data-i18n="metricRamLabel">
-            RAM footprint vs 150–300+ MB Electron overlays
+            RAM footprint vs 150–350+ MB Electron overlays
+          </div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value" data-i18n="metricBloatVal">Zero Bloat</div>
+          <div class="metric-label" data-i18n="metricBloatLabel">
+            Single portable .exe — no Overwolf, no Chromium, no ads
           </div>
         </div>
         <div class="metric-card">
           <div class="metric-value" data-i18n="metricLangVal">EN + RU</div>
           <div class="metric-label" data-i18n="metricLangLabel">
-            Native clipboard parsing for English &amp; Russian clients
+            Native parsing, mod pools, and regex for English &amp; Russian clients
           </div>
         </div>
         <div class="metric-card">
-          <div class="metric-value" data-i18n="metricUiVal">Rust + Slint</div>
-          <div class="metric-label" data-i18n="metricUiLabel">
-            Native GPU-accelerated UI with zero browser engine
-          </div>
-        </div>
-        <div class="metric-card">
-          <div class="metric-value" data-i18n="metricArchVal">7 Crates</div>
-          <div class="metric-label" data-i18n="metricArchLabel">
-            Modular, unit-tested Cargo workspace architecture
+          <div class="metric-value" data-i18n="metricToSVal">ToS Safe</div>
+          <div class="metric-label" data-i18n="metricToSLabel">
+            Clipboard &amp; Client.txt only, strictly 1 click = 1 action
           </div>
         </div>
       </div>
@@ -301,44 +320,40 @@
         <div class="section-header">
           <h2 data-i18n="featuresTitle">Everything you need in one lightweight overlay</h2>
           <p data-i18n="featuresSub">
-            Designed around Path of Exile 2 workflows so you stay inside the game without alt-tabbing.
+            Designed around real Path of Exile 2 workflows so you stay in-game instead of alt-tabbing to five browser tabs.
           </p>
         </div>
 
         <div class="features-grid">
           <article class="feature-card">
             <div class="feature-icon" aria-hidden="true">◈</div>
-            <h3 data-i18n="feat1Title">Price Checker (Trade API)</h3>
+            <h3 data-i18n="feat1Title">Price Check &amp; Listing Compare</h3>
             <p data-i18n="feat1Desc">
-              Instant price lookup for the item under your cursor via hotkey, with mod checkboxes,
-              min/max roll ranges, and strict rate-limit handling.
+              Instant poe.ninja rates plus live Trade2 listings (10 per request + Load +10 pagination). Click any listed item to preview its mods and compare DPS, defenses, and iLvl against yours.
             </p>
           </article>
 
           <article class="feature-card">
-            <div class="feature-icon" aria-hidden="true">⌘</div>
-            <h3 data-i18n="feat2Title">EN &amp; RU Client Support</h3>
+            <div class="feature-icon" aria-hidden="true">🛡</div>
+            <h3 data-i18n="feat2Title">Rate-Limit Shield</h3>
             <p data-i18n="feat2Desc">
-              Accurate item rarity, base type, implicit, explicit, and enchant parsing across both
-              English and Russian PoE 2 clients.
+              Persistent cooldown tracking saved to disk, 45s query caching, auto-search debounce, and an optional manual-search mode to help avoid 10-minute GGG API lockouts.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon" aria-hidden="true">.*</div>
-            <h3 data-i18n="feat3Title">Built-in Regex Generator</h3>
+            <h3 data-i18n="feat3Title">Built-in RU &amp; EN Regex</h3>
             <p data-i18n="feat3Desc">
-              Generate minimized regular expressions for waystones, stash tabs, vendors, and
-              crafting bases with character-limit tracking and one-click auto-paste.
+              Compact regular expressions for waystones, vendors, tablets, relics, and gear with 250-char limit tracking, yo-fication (е/ё), presets, and 1-click paste.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon" aria-hidden="true">✦</div>
-            <h3 data-i18n="feat4Title">Modifier Pool Viewer (Mod DB)</h3>
+            <h3 data-i18n="feat4Title">Offline Modifier Pool DB</h3>
             <p data-i18n="feat4Desc">
-              Browse available prefixes and suffixes for your item base, filter tiers by ilvl,
-              inspect roll weights, and highlight blocked mod groups.
+              Inspect prefixes and suffixes for any item base completely offline — filter tiers by ilvl, view roll weights and odds, and spot blocked mod groups while crafting.
             </p>
           </article>
 
@@ -346,71 +361,177 @@
             <div class="feature-icon" aria-hidden="true">⇄</div>
             <h3 data-i18n="feat5Title">Trade Assistant (Client.txt)</h3>
             <p data-i18n="feat5Desc">
-              Real-time incoming trade whisper notifications in a compact widget with quick macro
-              buttons (/invite, /tradewith, /kick).
+              Streams Client.txt without re-reading the file, shows incoming/outgoing whispers in a mini-widget, tracks hideout joins, and sends /invite, /tradewith, /kick in one click.
             </p>
           </article>
 
           <article class="feature-card">
             <div class="feature-icon" aria-hidden="true">▣</div>
-            <h3 data-i18n="feat6Title">Zero Focus Steal</h3>
+            <h3 data-i18n="feat6Title">Native Window, Themes &amp; Updater</h3>
             <p data-i18n="feat6Desc">
-              Native Win32 WS_EX_NOACTIVATE &amp; WS_EX_TOPMOST overlay that stays above Windowed
-              Fullscreen without interrupting gameplay controls.
+              Zero focus steal above Windowed Fullscreen, 3 built-in color themes, live hotkey rebinding, and built-in GitHub Releases update checks.
             </p>
           </article>
         </div>
       </div>
     </section>
 
-    <section id="architecture" class="section">
+    <section id="how-it-works" class="section">
       <div class="container">
         <div class="section-header">
-          <h2 data-i18n="archTitle">Built for speed and maintainability</h2>
-          <p data-i18n="archSub">
-            Core domain logic is cleanly separated from the UI inside dedicated Cargo workspace
-            crates.
+          <h2 data-i18n="howTitle">How PoQoL works in practice</h2>
+          <p data-i18n="howSub">
+            No account logins required, no memory reading, and under a minute from download to your first price check.
           </p>
         </div>
 
-        <div class="two-col" id="install">
-          <div class="panel">
-            <h3 data-i18n="stackHeading">Technology Stack</h3>
-            <ul class="stack-list">
-              <li data-i18n-html="stack1">
-                <strong>Language:</strong> Rust (Edition 2024, Cargo Workspace)
-              </li>
-              <li data-i18n-html="stack2">
-                <strong>Native UI:</strong> Slint (<code>winit</code> backend, <code>femtovg</code> +
-                software fallback)
-              </li>
-              <li data-i18n-html="stack3">
-                <strong>Windows Layer:</strong> <code>windows-rs</code>, <code>global-hotkey</code>,
-                <code>arboard</code>, <code>enigo</code>, <code>tray-icon</code>
-              </li>
-              <li data-i18n-html="stack4">
-                <strong>Async &amp; API:</strong> <code>tokio</code>, <code>reqwest</code>,
-                <code>serde</code>
-              </li>
-              <li data-i18n-html="stack5">
-                <strong>Parsing &amp; Logs:</strong> <code>winnow</code>, <code>notify</code>
-              </li>
-            </ul>
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">01</span>
+            <h3 data-i18n="step1Title">Extract &amp; Launch</h3>
+            <p data-i18n="step1Desc">
+              Unzip poqol.exe anywhere and start Path of Exile 2 in Windowed Fullscreen or Windowed mode. PoQoL sits silently in the tray (~25–50 MB RAM) and auto-hides when you switch away from the game.
+            </p>
           </div>
+          <div class="step-card">
+            <span class="step-num">02</span>
+            <h3 data-i18n="step2Title">Price Check (Ctrl+D)</h3>
+            <p data-i18n="step2Desc">
+              Hover an item in-game and press Ctrl+D. PoQoL reads the clipboard text, scales Q20 stats, queries poe.ninja and Trade2, and lets you click any listing to compare mods and stat deltas side-by-side.
+            </p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">03</span>
+            <h3 data-i18n="step3Title">Craft &amp; Regex (Ctrl+Shift+F)</h3>
+            <p data-i18n="step3Desc">
+              Open Mod Pool to check available affixes and weights by ilvl, send desired mod fragments straight into the Regex tab, and paste the optimized string into stash or vendor search in one click.
+            </p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">04</span>
+            <h3 data-i18n="step4Title">Whisper &amp; Trade Safely</h3>
+            <p data-i18n="step4Desc">
+              When a buyer whispers you in EN or RU, a compact trade bar pops up with buyer hideout status and 1-click chat macros (/invite, /tradewith, /kick, quick reply) strictly following 1 click = 1 action.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
 
+    <section id="compare" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="compareTitle">How it compares to other PoE 2 overlays</h2>
+          <p data-i18n="compareSub">
+            Built from scratch in Rust so players don’t have to sacrifice FPS, RAM, or Russian localization just to check item prices.
+          </p>
+        </div>
+
+        <div class="compare-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th data-i18n="cmpColFeature">Capability</th>
+                <th class="col-poqol" data-i18n="cmpColPoqol">PoQoL (Rust + Slint)</th>
+                <th data-i18n="cmpColAlt">Electron / Overwolf Alternatives</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="cmpRow1Name">Background Memory</td>
+                <td class="col-poqol" data-i18n="cmpRow1Poqol">~25–50 MB RAM, native binary</td>
+                <td data-i18n="cmpRow1Alt">150–350+ MB RAM (bundled browser runtime)</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmpRow2Name">Distribution</td>
+                <td class="col-poqol" data-i18n="cmpRow2Poqol">Portable .exe ZIP, no installer or background agents</td>
+                <td data-i18n="cmpRow2Alt">Large installers, Overwolf platform, or auto-start services</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmpRow3Name">EN &amp; RU Clients</td>
+                <td class="col-poqol" data-i18n="cmpRow3Poqol">First-class RU &amp; EN parser, regex &amp; mod DB</td>
+                <td data-i18n="cmpRow3Alt">Mostly EN-focused or incomplete localization support</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmpRow4Name">Listing Comparison</td>
+                <td class="col-poqol" data-i18n="cmpRow4Poqol">Click any listing for full item card + stat deltas</td>
+                <td data-i18n="cmpRow4Alt">Flat price list or opens external browser window</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmpRow5Name">Rate-Limit Protection</td>
+                <td class="col-poqol" data-i18n="cmpRow5Poqol">Disk-persisted limits, 45s cache, Load +10 batches</td>
+                <td data-i18n="cmpRow5Alt">In-memory limits reset on restart; heavier fetch bursts</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmpRow6Name">Regex &amp; Offline Craft DB</td>
+                <td class="col-poqol" data-i18n="cmpRow6Poqol">Built directly into the overlay (offline)</td>
+                <td data-i18n="cmpRow6Alt">Requires separate browser tools (poe2db / regex sites)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="dlSectionTitle">Download PoQoL for Windows</h2>
+          <p data-i18n="dlSectionSub">
+            Ready-to-run portable archive — extract anywhere and launch poqol.exe.
+          </p>
+        </div>
+
+        <div class="two-col">
           <div class="panel">
-            <h3 data-i18n="reqHeading">Requirements &amp; Build from Source</h3>
+            <h3 data-i18n="dlPanelHeading">Portable Windows Release</h3>
             <ul class="req-list">
               <li data-i18n-html="req1"><strong>OS:</strong> Windows 10 or Windows 11 (x64)</li>
               <li data-i18n-html="req2">
                 <strong>Game Display Mode:</strong> <strong>Windowed Fullscreen</strong> or
                 <strong>Windowed</strong> (exclusive fullscreen blocks overlays on Windows)
               </li>
-              <li data-i18n-html="req3">
-                <strong>Rust Toolchain:</strong> Rust 1.95+ via <code>rustup</code> to build from
-                source
+              <li data-i18n-html="reqSafe">
+                <strong>GGG ToS Safe:</strong> Clipboard &amp; read-only <code>Client.txt</code>, no memory access
               </li>
             </ul>
+
+            <div class="download-actions">
+              <a
+                id="download-panel-btn"
+                class="btn btn-primary"
+                data-download-zip
+                href="https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip"
+                download="poqol-v1.0.1-beta-windows-x64.zip"
+              >
+                <svg class="btn-download-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path d="M10 2.5a.75.75 0 0 1 .75.75v7.69l2.47-2.47a.75.75 0 1 1 1.06 1.06l-3.75 3.75a.75.75 0 0 1-1.06 0L5.72 9.53a.75.75 0 0 1 1.06-1.06l2.47 2.47V3.25A.75.75 0 0 1 10 2.5ZM4 14.75a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H4.75a.75.75 0 0 1-.75-.75Z" />
+                </svg>
+                <span data-i18n="panelDownloadBtn">Download Portable ZIP</span>
+                <span class="version-pill" id="panel-version-pill">1.0.1-beta</span>
+              </a>
+
+              <a
+                id="sha-link"
+                class="sha-link"
+                href="https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip.sha256"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="shaLinkText"
+              >
+                SHA-256 Checksum ↗
+              </a>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3 data-i18n="hotkeysHeading">Default Hotkeys &amp; Source Build</h3>
+            <div class="hotkeys-grid">
+              <div class="hotkey-item"><kbd>Ctrl+D</kbd><span data-i18n="hkPrice">Price Check item</span></div>
+              <div class="hotkey-item"><kbd>Ctrl+Shift+F</kbd><span data-i18n="hkRegex">Regex Generator</span></div>
+              <div class="hotkey-item"><kbd>Shift+Space</kbd><span data-i18n="hkToggle">Show / Hide</span></div>
+              <div class="hotkey-item"><kbd>Ctrl+Shift+T</kbd><span data-i18n="hkClick">Click-Through</span></div>
+            </div>
 
             <div class="code-box">
               <button type="button" id="copy-build-cmd" class="copy-btn" data-i18n="copyBtn">
@@ -420,6 +541,9 @@
 cd POQOL
 cargo run --release</pre>
             </div>
+            <p class="stack-note" data-i18n-html="stackNote">
+              Built with <strong>Rust 2024</strong> + <strong>Slint</strong> (<code>winit</code>, <code>windows-rs</code>, <code>tokio</code>, <code>reqwest</code>, <code>winnow</code>, <code>notify</code>).
+            </p>
           </div>
         </div>
       </div>
@@ -428,9 +552,9 @@ cargo run --release</pre>
     <section id="credits" class="section">
       <div class="container">
         <div class="section-header">
-          <h2 data-i18n="creditsTitle">Authors &amp; Community Inspiration</h2>
+          <h2 data-i18n="creditsTitle">Author &amp; Community Inspiration</h2>
           <p data-i18n="creditsSub">
-            Maintained by MixailStormRage and inspired by the Path of Exile 2 open-source community.
+            Created and maintained by MixailStormRage and inspired by the Path of Exile 2 open-source community.
           </p>
         </div>
 

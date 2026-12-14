@@ -1,80 +1,138 @@
+const fallbackRelease = {
+  version: "1.0.1-beta",
+  tag: "v1.0.1-beta",
+  assetName: "poqol-v1.0.1-beta-windows-x64.zip",
+  zipUrl:
+    "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip",
+  shaUrl:
+    "https://github.com/MixailStormRage/POQOL/releases/download/v1.0.1-beta/poqol-v1.0.1-beta-windows-x64.zip.sha256",
+  releaseUrl: "https://github.com/MixailStormRage/POQOL/releases/tag/v1.0.1-beta",
+  sizeBytes: 10932122,
+};
+
+let activeRelease = { ...fallbackRelease };
+
 const translations = {
   en: {
     pageTitle: "Path of Quality of Life (PoQoL) — Native Path of Exile 2 Overlay",
     navFeatures: "Features",
-    navArchitecture: "Architecture",
-    navInstall: "Build & Setup",
-    navCredits: "Credits",
-    heroEyebrow: "Work in Progress • Free & Open Source (GPL-3.0)",
+    navHow: "How It Works",
+    navCompare: "Compare",
+    navDownload: "Download",
+    navDownloadBtn: "Download",
+    heroEyebrow: "Portable Windows .exe • Free & Open Source (GPL-3.0)",
     heroTitle: "Path of Quality of Life",
     heroLead:
-      "A lightweight, native Path of Exile 2 overlay built with Rust and Slint. Instant price checks, compact regex generation, modifier pool inspection, and trade whispers — without Chromium or Overwolf bloat.",
-    ctaDownload: "Releases on GitHub",
-    ctaSource: "View Source Code",
-    releaseWip: "Status: Active Development (v0.1.0)",
-    releaseLatestPrefix: "Latest Release:",
+      "A lightweight, native Path of Exile 2 overlay written in Rust and Slint. Price check and compare items side-by-side, build RU/EN stash regexes, inspect offline crafting mod pools, and handle trade whispers — with zero Chromium, Overwolf, or bloatware.",
+    ctaDownload: "Download for Windows",
+    ctaReleases: "All Releases",
+    releaseLatestPrefix: "Latest:",
+    releaseSizePrefix: "Portable ZIP:",
     releasePlatform: "Windows 10 / 11 (x64)",
-    releaseLicense: "GPL-3.0 License",
+    releasePortable: "No Installer Needed",
     previewBadge: "NO-ACTIVATE",
     tabPrice: "Price Check",
     tabRegex: "Regex",
     tabMods: "Mod Pool",
     tabTrade: "Trade",
-    previewItemSub: "Item Level: 82 • Body Armour • RU / EN",
+    previewItemSub: "iLvl 82 • Physical & Elemental DPS • RU / EN",
+    previewCompareDelta: "+50.0 DPS vs yours",
+    previewCompareMatch: "★ 2 matching mods",
     previewFloor: "Floor",
     previewMedian: "Median",
-    previewListed: "Listed",
+    previewListed: "Quota Safe",
     previewRegexHint: "Auto-paste into PoE 2 search (Ctrl+F → Ctrl+V)",
     previewPrefixes: "Prefixes (2/3)",
     previewSuffixes: "Suffixes (2/3)",
     previewWhisperAge: "just now",
     metricRamVal: "~25–50 MB",
-    metricRamLabel: "RAM footprint vs 150–300+ MB Electron overlays",
+    metricRamLabel: "RAM footprint vs 150–350+ MB Electron overlays",
+    metricBloatVal: "Zero Bloat",
+    metricBloatLabel: "Single portable .exe — no Overwolf, no Chromium, no ads",
     metricLangVal: "EN + RU",
-    metricLangLabel: "Native clipboard parsing for English & Russian clients",
-    metricUiVal: "Rust + Slint",
-    metricUiLabel: "Native GPU-accelerated UI with zero browser engine",
-    metricArchVal: "7 Crates",
-    metricArchLabel: "Modular, unit-tested Cargo workspace architecture",
+    metricLangLabel: "Native parsing, mod pools, and regex for English & Russian clients",
+    metricToSVal: "ToS Safe",
+    metricToSLabel: "Clipboard & Client.txt only, strictly 1 click = 1 action",
     featuresTitle: "Everything you need in one lightweight overlay",
     featuresSub:
-      "Designed around Path of Exile 2 workflows so you stay inside the game without alt-tabbing.",
-    feat1Title: "Price Checker (Trade API)",
+      "Designed around real Path of Exile 2 workflows so you stay in-game instead of alt-tabbing to five browser tabs.",
+    feat1Title: "Price Check & Listing Compare",
     feat1Desc:
-      "Instant price lookup for the item under your cursor via hotkey, with mod checkboxes, min/max roll ranges, and strict rate-limit handling.",
-    feat2Title: "EN & RU Client Support",
+      "Instant poe.ninja rates plus live Trade2 listings (10 per request + Load +10 pagination). Click any listed item to preview its mods and compare DPS, defenses, and iLvl against yours.",
+    feat2Title: "Rate-Limit Shield",
     feat2Desc:
-      "Accurate item rarity, base type, implicit, explicit, and enchant parsing across both English and Russian PoE 2 clients.",
-    feat3Title: "Built-in Regex Generator",
+      "Persistent cooldown tracking saved to disk, 45s query caching, auto-search debounce, and an optional manual-search mode to help avoid 10-minute GGG API lockouts.",
+    feat3Title: "Built-in RU & EN Regex",
     feat3Desc:
-      "Generate minimized regular expressions for waystones, stash tabs, vendors, and crafting bases with character-limit tracking and one-click auto-paste.",
-    feat4Title: "Modifier Pool Viewer (Mod DB)",
+      "Compact regular expressions for waystones, vendors, tablets, relics, and gear with 250-char limit tracking, yo-fication (е/ё), presets, and 1-click paste.",
+    feat4Title: "Offline Modifier Pool DB",
     feat4Desc:
-      "Browse available prefixes and suffixes for your item base, filter tiers by ilvl, inspect roll weights, and highlight blocked mod groups.",
+      "Inspect prefixes and suffixes for any item base completely offline — filter tiers by ilvl, view roll weights and odds, and spot blocked mod groups while crafting.",
     feat5Title: "Trade Assistant (Client.txt)",
     feat5Desc:
-      "Real-time incoming trade whisper notifications in a compact widget with quick macro buttons (/invite, /tradewith, /kick).",
-    feat6Title: "Zero Focus Steal",
+      "Streams Client.txt without re-reading the file, shows incoming/outgoing whispers in a mini-widget, tracks hideout joins, and sends /invite, /tradewith, /kick in one click.",
+    feat6Title: "Native Window, Themes & Updater",
     feat6Desc:
-      "Native Win32 WS_EX_NOACTIVATE & WS_EX_TOPMOST overlay that stays above Windowed Fullscreen without interrupting gameplay controls.",
-    archTitle: "Built for speed and maintainability",
-    archSub:
-      "Core domain logic is cleanly separated from the UI inside dedicated Cargo workspace crates.",
-    stackHeading: "Technology Stack",
-    stack1: "<strong>Language:</strong> Rust (Edition 2024, Cargo Workspace)",
-    stack2: "<strong>Native UI:</strong> Slint (<code>winit</code> backend, <code>femtovg</code> + software fallback)",
-    stack3: "<strong>Windows Layer:</strong> <code>windows-rs</code>, <code>global-hotkey</code>, <code>arboard</code>, <code>enigo</code>, <code>tray-icon</code>",
-    stack4: "<strong>Async & API:</strong> <code>tokio</code>, <code>reqwest</code>, <code>serde</code>",
-    stack5: "<strong>Parsing & Logs:</strong> <code>winnow</code>, <code>notify</code>",
-    reqHeading: "Requirements & Build from Source",
+      "Zero focus steal above Windowed Fullscreen, 3 built-in color themes, live hotkey rebinding, and built-in GitHub Releases update checks.",
+    howTitle: "How PoQoL works in practice",
+    howSub:
+      "No account logins required, no memory reading, and under a minute from download to your first price check.",
+    step1Title: "Extract & Launch",
+    step1Desc:
+      "Unzip poqol.exe anywhere and start Path of Exile 2 in Windowed Fullscreen or Windowed mode. PoQoL sits silently in the tray (~25–50 MB RAM) and auto-hides when you switch away from the game.",
+    step2Title: "Price Check (Ctrl+D)",
+    step2Desc:
+      "Hover an item in-game and press Ctrl+D. PoQoL reads the clipboard text, scales Q20 stats, queries poe.ninja and Trade2, and lets you click any listing to compare mods and stat deltas side-by-side.",
+    step3Title: "Craft & Regex (Ctrl+Shift+F)",
+    step3Desc:
+      "Open Mod Pool to check available affixes and weights by ilvl, send desired mod fragments straight into the Regex tab, and paste the optimized string into stash or vendor search in one click.",
+    step4Title: "Whisper & Trade Safely",
+    step4Desc:
+      "When a buyer whispers you in EN or RU, a compact trade bar pops up with buyer hideout status and 1-click chat macros (/invite, /tradewith, /kick, quick reply) strictly following 1 click = 1 action.",
+    compareTitle: "How it compares to other PoE 2 overlays",
+    compareSub:
+      "Built from scratch in Rust so players don’t have to sacrifice FPS, RAM, or Russian localization just to check item prices.",
+    cmpColFeature: "Capability",
+    cmpColPoqol: "PoQoL (Rust + Slint)",
+    cmpColAlt: "Electron / Overwolf Alternatives",
+    cmpRow1Name: "Background Memory",
+    cmpRow1Poqol: "~25–50 MB RAM, native binary",
+    cmpRow1Alt: "150–350+ MB RAM (bundled browser runtime)",
+    cmpRow2Name: "Distribution",
+    cmpRow2Poqol: "Portable .exe ZIP, no installer or background agents",
+    cmpRow2Alt: "Large installers, Overwolf platform, or auto-start services",
+    cmpRow3Name: "EN & RU Clients",
+    cmpRow3Poqol: "First-class RU & EN parser, regex & mod DB",
+    cmpRow3Alt: "Mostly EN-focused or incomplete localization support",
+    cmpRow4Name: "Listing Comparison",
+    cmpRow4Poqol: "Click any listing for full item card + stat deltas",
+    cmpRow4Alt: "Flat price list or opens external browser window",
+    cmpRow5Name: "Rate-Limit Protection",
+    cmpRow5Poqol: "Disk-persisted limits, 45s cache, Load +10 batches",
+    cmpRow5Alt: "In-memory limits reset on restart; heavier fetch bursts",
+    cmpRow6Name: "Regex & Offline Craft DB",
+    cmpRow6Poqol: "Built directly into the overlay (offline)",
+    cmpRow6Alt: "Requires separate browser tools (poe2db / regex sites)",
+    dlSectionTitle: "Download PoQoL for Windows",
+    dlSectionSub: "Ready-to-run portable archive — extract anywhere and launch poqol.exe.",
+    dlPanelHeading: "Portable Windows Release",
     req1: "<strong>OS:</strong> Windows 10 or Windows 11 (x64)",
     req2: "<strong>Game Display Mode:</strong> <strong>Windowed Fullscreen</strong> or <strong>Windowed</strong> (exclusive fullscreen blocks overlays on Windows)",
-    req3: "<strong>Rust Toolchain:</strong> Rust 1.95+ via <code>rustup</code> to build from source",
+    reqSafe: "<strong>GGG ToS Safe:</strong> Clipboard &amp; read-only <code>Client.txt</code>, no memory access",
+    panelDownloadBtn: "Download Portable ZIP",
+    shaLinkText: "SHA-256 Checksum ↗",
+    hotkeysHeading: "Default Hotkeys & Source Build",
+    hkPrice: "Price Check item",
+    hkRegex: "Regex Generator",
+    hkToggle: "Show / Hide",
+    hkClick: "Click-Through",
     copyBtn: "Copy",
     copiedBtn: "Copied!",
-    creditsTitle: "Authors & Community Inspiration",
+    stackNote:
+      "Built with <strong>Rust 2024</strong> + <strong>Slint</strong> (<code>winit</code>, <code>windows-rs</code>, <code>tokio</code>, <code>reqwest</code>, <code>winnow</code>, <code>notify</code>).",
+    creditsTitle: "Author & Community Inspiration",
     creditsSub:
-      "Maintained by MixailStormRage and inspired by the Path of Exile 2 open-source community.",
+      "Created and maintained by MixailStormRage and inspired by the Path of Exile 2 open-source community.",
     credit1Desc: "Overlay workflow & price-checking UX inspiration",
     credit2Desc: "Russian regex generation logic & localization ideas",
     credit3Desc: "Modifier pool structure & crafting reference",
@@ -85,85 +143,129 @@ const translations = {
   ru: {
     pageTitle: "Path of Quality of Life (PoQoL) — Нативный оверлей для Path of Exile 2",
     navFeatures: "Возможности",
-    navArchitecture: "Архитектура",
-    navInstall: "Сборка и требования",
-    navCredits: "Благодарности",
-    heroEyebrow: "В активной разработке • Open Source (GPL-3.0)",
+    navHow: "Как работает",
+    navCompare: "Сравнение",
+    navDownload: "Скачать",
+    navDownloadBtn: "Скачать",
+    heroEyebrow: "Портативный .exe для Windows • Open Source (GPL-3.0)",
     heroTitle: "Path of Quality of Life",
     heroLead:
-      "Лёгкий и быстрый нативный оверлей для Path of Exile 2 на Rust и Slint. Прайс-чекер, генератор regex, справочник модификаторов и трейд-ассистент — без Chromium и Overwolf в фоне.",
-    ctaDownload: "Релизы на GitHub",
-    ctaSource: "Исходный код",
-    releaseWip: "Статус: Активная разработка (v0.1.0)",
-    releaseLatestPrefix: "Последний релиз:",
+      "Лёгкий нативный оверлей для Path of Exile 2 на Rust и Slint. Проверка цен и сравнение лотов рядом с вашим предметом, RU/EN regex-фильтры, офлайн-база крафт-модов и трейд-ассистент — без Chromium, Overwolf и лишнего мусора.",
+    ctaDownload: "Скачать для Windows",
+    ctaReleases: "Все релизы",
+    releaseLatestPrefix: "Актуальная версия:",
+    releaseSizePrefix: "Архив ZIP:",
     releasePlatform: "Windows 10 / 11 (x64)",
-    releaseLicense: "Лицензия GPL-3.0",
+    releasePortable: "Без установки",
     previewBadge: "БЕЗ ПЕРЕХВАТА ФОКУСА",
     tabPrice: "Прайс-чек",
     tabRegex: "Regex",
     tabMods: "Моды",
     tabTrade: "Трейд",
-    previewItemSub: "Уровень предмета: 82 • Нательный доспех • RU / EN",
+    previewItemSub: "Ур. 82 • Физический и стихийный DPS • RU / EN",
+    previewCompareDelta: "+50.0 DPS к вашему",
+    previewCompareMatch: "★ 2 общих мода",
     previewFloor: "Минимум",
     previewMedian: "Медиана",
-    previewListed: "Лотов",
+    previewListed: "Бережёт квоту",
     previewRegexHint: "Авто-вставка в поиск PoE 2 (Ctrl+F → Ctrl+V)",
     previewPrefixes: "Префиксы (2/3)",
     previewSuffixes: "Суффиксы (2/3)",
     previewWhisperAge: "только что",
     metricRamVal: "~25–50 МБ",
-    metricRamLabel: "Потребление RAM против 150–300+ МБ у Electron-оверлеев",
+    metricRamLabel: "Потребление RAM против 150–350+ МБ у Electron-оверлеев",
+    metricBloatVal: "Без лишнего",
+    metricBloatLabel: "Один портативный .exe — без Overwolf, Chromium и рекламы",
     metricLangVal: "RU + EN",
-    metricLangLabel: "Нативный парсинг предметов для русского и английского клиентов",
-    metricUiVal: "Rust + Slint",
-    metricUiLabel: "Нативный GPU-интерфейс без браузерного движка в фоне",
-    metricArchVal: "7 крейтов",
-    metricArchLabel: "Модульная и тестируемая архитектура Cargo Workspace",
+    metricLangLabel: "Нативный парсинг, база модов и regex для русского и английского клиентов",
+    metricToSVal: "По правилам",
+    metricToSLabel: "Только буфер обмена и Client.txt, строго 1 клик = 1 действие",
     featuresTitle: "Всё нужное в одном лёгком оверлее",
     featuresSub:
-      "Спроектирован под реальные сценарии игры в Path of Exile 2 — минимум лишних переключений окон.",
-    feat1Title: "Прайс-чекер (Trade API)",
+      "Спроектирован под реальные задачи игроков в Path of Exile 2, чтобы не сворачивать игру в пять вкладок браузера.",
+    feat1Title: "Прайс-чекер и сравнение лотов",
     feat1Desc:
-      "Мгновенная оценка предмета под курсором по горячей клавише с выбором модов, диапазонами значений и аккуратным rate-limiter.",
-    feat2Title: "Поддержка RU и EN клиентов",
+      "Цены с poe.ninja плюс лоты Trade2 (10 за запрос + кнопка Load +10). Кликните по любому лоту, чтобы открыть карточку вещи и увидеть дельту DPS, защиты и iLvl против вашей.",
+    feat2Title: "Защита от rate limit",
     feat2Desc:
-      "Точный разбор редкости, базы, implicit, explicit и enchant-модов для русской и английской локализаций игры.",
-    feat3Title: "Встроенный Regex-генератор",
+      "Сохранение счётчика лимитов на диск, кэш запросов на 45 с, дебаунс автопоиска и опциональный ручной режим для защиты от 10-минутных банов API GGG.",
+    feat3Title: "Встроенный Regex (RU и EN)",
     feat3Desc:
-      "Компактные регулярные выражения для путевых камней, сундука, вендоров и крафта с контролем лимита символов и авто-вставкой.",
-    feat4Title: "Справочник модификаторов (Mod DB)",
+      "Компактные регулярные выражения для карт, торговцев, плиток, реликвий и экипировки с лимитом 250 символов, ёфикацией (е/ё), пресетами и вставкой в 1 клик.",
+    feat4Title: "Офлайн-база модов (Mod DB)",
     feat4Desc:
-      "Просмотр доступных префиксов и суффиксов для выбранной базы, фильтрация тиров по ilvl, веса роллов и подсветка занятых групп.",
+      "Просмотр префиксов и суффиксов для любой базы без интернета — фильтр тиров по ilvl, веса роллов, шансы и подсветка уже занятых групп при крафте.",
     feat5Title: "Трейд-ассистент (Client.txt)",
     feat5Desc:
-      "Уведомления о входящих торговых сообщениях в компактном виджете с быстрыми кнопками-макросами (/invite, /tradewith, /kick).",
-    feat6Title: "Не крадёт фокус у игры",
+      "Читает Client.txt по смещению без перечитывания файла, показывает сделки в мини-виджете, отмечает вход покупателя в убежище и шлёт /invite, /tradewith, /kick в 1 клик.",
+    feat6Title: "Нативное окно, темы и апдейтер",
     feat6Desc:
-      "Нативные Win32-флаги WS_EX_NOACTIVATE и WS_EX_TOPMOST держат оверлей поверх окна в режиме Windowed Fullscreen.",
-    archTitle: "Создан ради скорости и чистоты архитектуры",
-    archSub:
-      "Вся бизнес-логика отделена от интерфейса в независимых крейтах Cargo Workspace.",
-    stackHeading: "Стек технологий",
-    stack1: "<strong>Язык:</strong> Rust (Edition 2024, Cargo Workspace)",
-    stack2: "<strong>Нативный UI:</strong> Slint (бэкенд <code>winit</code>, рендерер <code>femtovg</code> + software fallback)",
-    stack3: "<strong>Интеграция с Windows:</strong> <code>windows-rs</code>, <code>global-hotkey</code>, <code>arboard</code>, <code>enigo</code>, <code>tray-icon</code>",
-    stack4: "<strong>Асинхронность и сеть:</strong> <code>tokio</code>, <code>reqwest</code>, <code>serde</code>",
-    stack5: "<strong>Парсинг и логи:</strong> <code>winnow</code>, <code>notify</code>",
-    reqHeading: "Требования и сборка из исходников",
+      "Не крадёт фокус поверх Windowed Fullscreen, 3 темы оформления, переназначение хоткеев на лету и встроенная проверка релизов на GitHub.",
+    howTitle: "Как PoQoL работает на практике",
+    howSub:
+      "Не требует авторизации, не лезет в память игры и готов к работе меньше чем за минуту после скачивания.",
+    step1Title: "Распакуйте и запустите",
+    step1Desc:
+      "Извлеките poqol.exe в любую папку и запустите PoE 2 в режиме Windowed Fullscreen или Windowed. Оверлей работает в трее (~25–50 МБ RAM) и сам скрывается вне игры.",
+    step2Title: "Проверяйте цену (Ctrl+D)",
+    step2Desc:
+      "Наведите на предмет и нажмите Ctrl+D. PoQoL разберёт текст, посчитает Q20, покажет цену poe.ninja / Trade2 и откроет мини-карточку чужого лота по клику для сравнения с вашим.",
+    step3Title: "Крафтите и ищите (Ctrl+Shift+F)",
+    step3Desc:
+      "Откройте Mod Pool для проверки весов и тиров по ilvl, отправьте нужные моды в Regex и вставьте готовую строку в поиск сундука или торговца одним кликом.",
+    step4Title: "Торгуйте безопасно",
+    step4Desc:
+      "При входящем шёпоте на RU или EN появляется компактная панель со статусом покупателя в убежище и 1-клик макросами (/invite, /tradewith, /kick, быстрый ответ).",
+    compareTitle: "Сравнение с другими оверлеями",
+    compareSub:
+      "Написан с нуля на Rust, чтобы не жертвовать FPS, оперативной памятью и полноценной русской локализацией.",
+    cmpColFeature: "Возможность",
+    cmpColPoqol: "PoQoL (Rust + Slint)",
+    cmpColAlt: "Аналоги на Electron / Overwolf",
+    cmpRow1Name: "Память в фоне",
+    cmpRow1Poqol: "~25–50 МБ RAM, нативный бинарник",
+    cmpRow1Alt: "150–350+ МБ RAM (встроенный браузерный движок)",
+    cmpRow2Name: "Распространение",
+    cmpRow2Poqol: "Портативный ZIP с одним .exe, без служб и рекламы",
+    cmpRow2Alt: "Крупные установщики, Overwolf или фоновые агенты",
+    cmpRow3Name: "Поддержка RU и EN",
+    cmpRow3Poqol: "Нативный парсинг, база модов и regex для RU/EN",
+    cmpRow3Alt: "Обычно фокус на EN или частичный перевод",
+    cmpRow4Name: "Сравнение лотов",
+    cmpRow4Poqol: "Карточка чужой вещи с модами и дельтами по клику",
+    cmpRow4Alt: "Просто список цен или переход во внешний браузер",
+    cmpRow5Name: "Защита от rate limit",
+    cmpRow5Poqol: "Сохранение лимитов на диск, кэш 45 с, пачки +10",
+    cmpRow5Alt: "Сброс счётчика при перезапуске и тяжёлые запросы",
+    cmpRow6Name: "Regex и Mod DB",
+    cmpRow6Poqol: "Встроены прямо в оверлей (работают офлайн)",
+    cmpRow6Alt: "Нужны отдельные сайты в браузере (poe2db / regex)",
+    dlSectionTitle: "Скачать PoQoL для Windows",
+    dlSectionSub: "Готовый портативный архив — распакуйте в любую папку и запустите poqol.exe.",
+    dlPanelHeading: "Портативная сборка Windows",
     req1: "<strong>ОС:</strong> Windows 10 или Windows 11 (x64)",
-    req2: "<strong>Режим экрана в игре:</strong> <strong>Оконный на весь экран (Windowed Fullscreen)</strong> или <strong>Оконный</strong> (эксклюзивный полноэкранный режим блокирует оверлеи)",
-    req3: "<strong>Инструментарий Rust:</strong> Rust 1.95+ через <code>rustup</code> для локальной сборки",
+    req2: "<strong>Режим экрана в игре:</strong> <strong>Windowed Fullscreen</strong> или <strong>Windowed</strong> (эксклюзивный fullscreen блокирует оверлеи)",
+    reqSafe: "<strong>Правила GGG:</strong> Только буфер обмена и чтение <code>Client.txt</code>, без доступа к памяти",
+    panelDownloadBtn: "Скачать портативный ZIP",
+    shaLinkText: "Контрольная сумма SHA-256 ↗",
+    hotkeysHeading: "Горячие клавиши и сборка из кода",
+    hkPrice: "Прайс-чек предмета",
+    hkRegex: "Regex-генератор",
+    hkToggle: "Показать / скрыть",
+    hkClick: "Клик сквозь окно",
     copyBtn: "Копировать",
     copiedBtn: "Скопировано!",
-    creditsTitle: "Авторы и вдохновение",
+    stackNote:
+      "Стек: <strong>Rust 2024</strong> + <strong>Slint</strong> (<code>winit</code>, <code>windows-rs</code>, <code>tokio</code>, <code>reqwest</code>, <code>winnow</code>, <code>notify</code>).",
+    creditsTitle: "Автор и вдохновение",
     creditsSub:
-      "Проект развивает MixailStormRage при вдохновении open-source инструментами сообщества Path of Exile 2.",
-    credit1Desc: "Вдохновение по UX прайс-чекера и работе оверлея",
-    credit2Desc: "Идеи русской локализации и логики генерации regex",
-    credit3Desc: "Ориентир по структуре базы модификаторов и крафта",
+      "Создан и поддерживается MixailStormRage при вдохновении open-source инструментами сообщества Path of Exile 2.",
+    credit1Desc: "Идеи UX прайс-чекера и сценариев оверлея",
+    credit2Desc: "Логика русской генерации regex-фильтров",
+    credit3Desc: "Структура пулов модификаторов и крафта",
     footerLicense: "Лицензия GNU GPL-3.0",
     footerDisclaimer:
-      "Path of Quality of Life (PoQoL) — фанатский open-source инструмент и не связан с Grinding Gear Games.",
+      "Path of Quality of Life (PoQoL) — фанатская open-source утилита и не связана с Grinding Gear Games.",
   },
 };
 
@@ -173,6 +275,46 @@ function detectInitialLang() {
   const saved = localStorage.getItem("poqol-lang");
   if (saved === "ru" || saved === "en") return saved;
   return navigator.language && navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+}
+
+function applyReleaseLinksAndMeta() {
+  const dict = translations[currentLang] || translations.en;
+  const verText = activeRelease.version || activeRelease.tag;
+  const mb = (activeRelease.sizeBytes / (1024 * 1024)).toFixed(1);
+
+  document.querySelectorAll("[data-download-zip]").forEach((el) => {
+    el.href = activeRelease.zipUrl;
+    if (activeRelease.assetName) {
+      el.setAttribute("download", activeRelease.assetName);
+    }
+  });
+
+  const releasesBtn = document.getElementById("releases-btn");
+  if (releasesBtn && activeRelease.releaseUrl) {
+    releasesBtn.href = activeRelease.releaseUrl;
+  }
+
+  const shaLink = document.getElementById("sha-link");
+  if (shaLink && activeRelease.shaUrl) {
+    shaLink.href = activeRelease.shaUrl;
+  }
+
+  const heroPill = document.getElementById("hero-version-pill");
+  if (heroPill) heroPill.textContent = verText;
+
+  const panelPill = document.getElementById("panel-version-pill");
+  if (panelPill) panelPill.textContent = verText;
+
+  const statusEl = document.getElementById("release-status");
+  if (statusEl) {
+    statusEl.textContent = `${dict.releaseLatestPrefix} ${verText}`;
+  }
+
+  const sizeEl = document.getElementById("release-size");
+  if (sizeEl && activeRelease.sizeBytes > 0) {
+    const unit = currentLang === "ru" ? "МБ" : "MB";
+    sizeEl.textContent = `${dict.releaseSizePrefix} ~${mb} ${unit}`;
+  }
 }
 
 function applyLanguage(lang) {
@@ -200,39 +342,47 @@ function applyLanguage(lang) {
   });
 
   localStorage.setItem("poqol-lang", lang);
-  updateReleaseText();
-}
-
-let latestReleaseTag = null;
-
-function updateReleaseText() {
-  const statusEl = document.getElementById("release-status");
-  if (!statusEl) return;
-  const dict = translations[currentLang] || translations.en;
-  if (latestReleaseTag) {
-    statusEl.textContent = `${dict.releaseLatestPrefix} ${latestReleaseTag}`;
-  } else {
-    statusEl.textContent = dict.releaseWip;
-  }
+  applyReleaseLinksAndMeta();
 }
 
 async function fetchLatestRelease() {
   try {
-    const res = await fetch("https://api.github.com/repos/MixailStormRage/POQOL/releases/latest", {
-      headers: { Accept: "application/vnd.github+json" },
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data && data.tag_name) {
-      latestReleaseTag = data.tag_name;
-      const downloadBtn = document.getElementById("download-btn");
-      if (downloadBtn && data.html_url) {
-        downloadBtn.href = data.html_url;
+    const res = await fetch(
+      "https://api.github.com/repos/MixailStormRage/POQOL/releases?per_page=10",
+      {
+        headers: { Accept: "application/vnd.github+json" },
       }
-      updateReleaseText();
-    }
+    );
+    if (!res.ok) return;
+    const releases = await res.json();
+    if (!Array.isArray(releases)) return;
+
+    const latest = releases.find(
+      (r) =>
+        !r.draft &&
+        Array.isArray(r.assets) &&
+        r.assets.some((a) => a.name.endsWith(".zip") && !a.name.endsWith(".sha256"))
+    );
+    if (!latest) return;
+
+    const zipAsset = latest.assets.find(
+      (a) => a.name.endsWith(".zip") && !a.name.endsWith(".sha256")
+    );
+    const shaAsset = latest.assets.find((a) => a.name.endsWith(".zip.sha256"));
+    if (!zipAsset) return;
+
+    activeRelease = {
+      version: latest.name || latest.tag_name,
+      tag: latest.tag_name,
+      assetName: zipAsset.name,
+      zipUrl: zipAsset.browser_download_url,
+      shaUrl: shaAsset ? shaAsset.browser_download_url : fallbackRelease.shaUrl,
+      releaseUrl: latest.html_url || fallbackRelease.releaseUrl,
+      sizeBytes: zipAsset.size || fallbackRelease.sizeBytes,
+    };
+    applyReleaseLinksAndMeta();
   } catch {
-    // Graceful fallback to WIP label when offline or no release exists yet
+    // Graceful fallback to embedded release metadata when offline or API-limited
   }
 }
 
